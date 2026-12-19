@@ -1,0 +1,189 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Gift ka Hisaab - sorts wedding gifts into keep / aage do / becho / daan.
+  Cognito login, DynamoDB, S3, one Lambda (function URL) using Bedrock (Nova 2 Lite),
+  Transcribe, Polly and Amazon Location. Everything is pay-per-use.
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: us.amazon.nova-2-lite-v1:0
+    Description: Bedrock model or inference profile id for Amazon Nova 2 Lite.
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Website origin allowed to call the API (set to your Amplify URL after the first deploy).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 120
+    MemorySize: 1024
+    Architectures:
+      - x86_64
+
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+          RequireUppercase: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: "Gift ka Hisaab: your code"
+        EmailMessage: "Your Gift ka Hisaab code is {####}. Shhh, Masi ko mat batana!"
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: web
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+
+  DataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [GET, PUT]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: delete-old-transcripts
+            Status: Enabled
+            Prefix: transcripts/
+            ExpirationInDays: 3
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.handler.lambda_handler
+      Description: Gift ka Hisaab API and Hisaab Didi agent
+      Environment:
+        Variables:
+          AI_MODE: aws
+          AUTH_MODE: cognito
+          STORE_MODE: dynamo
+          TABLE_NAME: !Ref DataTable
+          BUCKET_NAME: !Ref FilesBucket
+          MODEL_ID: !Ref ModelId
+          USER_POOL_ID: !Ref UserPool
+          APP_REGION: !Ref AWS::Region
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - !Ref AllowedOrigin
+          AllowHeaders:
+            - authorization
+            - content-type
+          AllowMethods:
+            - "*"
+          MaxAge: 3600
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DataTable
+        - S3CrudPolicy:
+            BucketName: !Ref FilesBucket
+        - Statement:
+            - Sid: NovaOnBedrock
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: "*"
+            - Sid: Transcribe
+              Effect: Allow
+              Action:
+                - transcribe:StartTranscriptionJob
+                - transcribe:GetTranscriptionJob
+                - transcribe:DeleteTranscriptionJob
+              Resource: "*"
+            - Sid: Polly
+              Effect: Allow
+              Action:
+                - polly:SynthesizeSpeech
+              Resource: "*"
+            - Sid: AmazonLocation
+              Effect: Allow
+              Action:
+                - geo-places:SearchText
+                - geo-places:Geocode
+                - geo-routes:CalculateRoutes
+              Resource: "*"
+
+  # Since Oct 2025 a public function URL also needs lambda:InvokeFunction
+  # (limited here to calls that come through the URL).
+  FunctionUrlInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: "*"
+      InvokedViaFunctionUrl: true
+
+Outputs:
+  ApiUrl:
+    Description: Put this in VITE_API_URL
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  UserPoolClientId:
+    Description: Put this in VITE_COGNITO_CLIENT_ID
+    Value: !Ref UserPoolClient
+  UserPoolId:
+    Value: !Ref UserPool
+  Region:
+    Description: Put this in VITE_AWS_REGION
+    Value: !Ref AWS::Region
+  BucketName:
+    Value: !Ref FilesBucket
+  TableName:
+    Value: !Ref DataTable

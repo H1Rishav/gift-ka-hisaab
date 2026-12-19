@@ -1,0 +1,5 @@
+# Installed into the Lambda package by `sam build`.
+# boto3 is pinned to a recent release so Amazon Location's geo-places / geo-routes
+# clients and Nova 2 models are available.
+boto3>=1.40
+strands-agents>=1.0
