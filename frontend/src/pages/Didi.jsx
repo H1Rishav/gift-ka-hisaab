@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Icon from "../art/NavIcons.jsx";
 import { Didi } from "../art/People.jsx";
 import { Emph, JumpyText, Spinner } from "../components/Fun.jsx";
-import { MicButton } from "../components/Inputs.jsx";
+import { LangSwitch, MicButton } from "../components/Inputs.jsx";
 import { del, post } from "../lib/api.js";
 import { playSpeech } from "../lib/media.js";
 
@@ -65,10 +65,13 @@ export default function DidiPage() {
           <h1 className="page-title">Hisaab Didi</h1>
           <p className="hint">Bolo ya likho. Didi kaam khud karti hai: sort, function, daan, listing.</p>
         </div>
-        <label className="toggle">
-          <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} />
-          <span>Awaaz mein jawab</span>
-        </label>
+        <div className="row">
+          <LangSwitch />
+          <label className="toggle">
+            <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} />
+            <span>Awaaz mein jawab</span>
+          </label>
+        </div>
       </div>
 
       <div className="chat" aria-live="polite">

@@ -1,20 +1,49 @@
 import { Children, isValidElement, useEffect, useRef, useState } from "react";
 import Icon from "../art/NavIcons.jsx";
 import { post } from "../lib/api.js";
-import { canRecord, Recorder, uploadBlob } from "../lib/media.js";
+import { canRecord, getLang, Recorder, setLang, uploadBlob } from "../lib/media.js";
 
 // Tap to talk, tap again to stop. Works with touch, mouse and keyboard.
-export function MicButton({ onText, label = "Bol ke batao", big = false, disabled = false }) {
+// Hindi / English switch is shared by every mic in the app.
+export function LangSwitch() {
+  const [lang, setL] = useState(getLang);
+  useEffect(() => {
+    const on = (e) => setL(e.detail);
+    window.addEventListener("hisaab-lang", on);
+    return () => window.removeEventListener("hisaab-lang", on);
+  }, []);
+  return (
+    <span className="lang-switch" role="group" aria-label="Speaking language">
+      {[
+        ["hi-IN", "हिंदी"],
+        ["en-IN", "English"],
+      ].map(([v, label]) => (
+        <button key={v} type="button" className={lang === v ? "on" : ""} aria-pressed={lang === v} onClick={() => setLang(v)}>
+          {label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+export function MicButton({ onText, label = "Bol ke batao", big = false, compact = false, disabled = false, showLang = true }) {
   const [state, setState] = useState("idle");
   const [secs, setSecs] = useState(0);
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
   const rec = useRef(null);
   const timer = useRef(null);
+  const raf = useRef(0);
+  const btn = useRef(null);
 
-  useEffect(() => () => {
-    clearInterval(timer.current);
-    rec.current?.cancel();
-  }, []);
+  useEffect(
+    () => () => {
+      clearInterval(timer.current);
+      cancelAnimationFrame(raf.current);
+      rec.current?.cancel();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (state === "recording" && secs >= 30) stop();
@@ -23,30 +52,42 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, disable
 
   if (!canRecord()) return <p className="hint">Is browser mein mic nahi mila. Likh ke batao.</p>;
 
+  const meter = () => {
+    if (rec.current && btn.current) btn.current.style.setProperty("--lvl", rec.current.level().toFixed(3));
+    raf.current = requestAnimationFrame(meter);
+  };
+
   const start = async () => {
     setError("");
+    setNote("");
     try {
       rec.current = new Recorder();
       await rec.current.start();
       setState("recording");
       setSecs(0);
       timer.current = setInterval(() => setSecs((s) => s + 1), 1000);
+      raf.current = requestAnimationFrame(meter);
     } catch {
-      setError("Mic ki permission do, phir try karo.");
+      setError("Mic ki permission do (address bar ke paas mic icon), phir try karo.");
       setState("idle");
     }
   };
 
   const stop = async () => {
     clearInterval(timer.current);
+    cancelAnimationFrame(raf.current);
+    btn.current?.style.setProperty("--lvl", "0");
     if (!rec.current) return;
+    const long = rec.current.seconds();
     setState("working");
     try {
       const wav = await rec.current.stop();
       rec.current = null;
+      if (long < 0.8) throw new Error("Bahut jaldi ruk gaye. Mic dabao, poora bolo, phir dabao.");
       const key = await uploadBlob(wav, "audio", "audio/wav");
-      const res = await post("/api/voice/transcribe", { key });
-      if (!res.text) throw new Error("Kuch sunai nahi diya. Phir se bolo?");
+      const res = await post("/api/voice/transcribe", { key, lang: getLang() });
+      if (!res.text) throw new Error("Kuch sunai nahi diya. Mic ke paas bolo aur phir try karo.");
+      if (res.mock) setNote("Demo voice (AWS connect karne par asli awaaz samjhegi)");
       onText(res.text, res.language);
     } catch (e) {
       setError(e.message || "Awaaz samajh nahi aayi");
@@ -55,21 +96,28 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, disable
   };
 
   const busy = state === "working";
+  const text = state === "recording" ? `Sun rahi hoon... ${secs}s, bolke dabao` : busy ? "Samajh rahi hoon..." : label;
   return (
-    <div className={`mic ${big ? "mic-big" : ""}`}>
+    <div className={`mic ${big ? "mic-big" : ""} ${compact ? "mic-compact" : ""}`}>
       <button
+        ref={btn}
         type="button"
         className={`mic-btn mic-${state}`}
         onClick={state === "recording" ? stop : start}
         disabled={disabled || busy}
         aria-label={state === "recording" ? "Stop recording" : label}
       >
-        <Icon name={state === "recording" ? "stop" : "mic"} size={big ? 34 : 22} />
+        <Icon name={state === "recording" ? "stop" : "mic"} size={big ? 34 : compact ? 18 : 22} />
       </button>
-      <span className="mic-label" aria-live="polite">
-        {state === "recording" ? `Sun rahi hoon... ${secs}s (tap to stop)` : busy ? "Samajh rahi hoon..." : label}
-      </span>
-      {error && <span className="error-note">{error}</span>}
+      {!compact && (
+        <span className="mic-label" aria-live="polite">
+          {text}
+        </span>
+      )}
+      {compact && state !== "idle" && <span className="mic-label">{state === "recording" ? `${secs}s` : "..."}</span>}
+      {showLang && !compact && state === "idle" && <LangSwitch />}
+      {error && <span className="error-note mic-error">{error}</span>}
+      {note && <span className="hint mic-error">{note}</span>}
     </div>
   );
 }

@@ -129,6 +129,16 @@ def test_full_flow():
     _, talk2 = call("POST", "/api/agent", {"message": "kapde kahan daan karu?"})
     assert "Goonj" in talk2["reply"] or "Share" in talk2["reply"]
 
+    # Voice-first add and spoken answers
+    _, desc = call("POST", "/api/gifts/describe", {"text": "Yeh dinner set hai"})
+    assert desc["items"][0]["itemType"] == "dinner_set" and desc["questions"][0]["field"] == "giver"
+    _, desc2 = call("POST", "/api/gifts/describe", {"text": "Yeh cooker Bua ji ne diya"})
+    assert desc2["giver"]["name"] == "Bua ji" and desc2["giver"]["personId"] == bua_id
+    _, ans = call("POST", "/api/gifts/answer", {"field": "capacityLitres", "question": "Kitne litre?", "text": "paanch litre ka hai"})
+    assert ans["value"] == 5
+    _, ans2 = call("POST", "/api/gifts/answer", {"field": "condition", "question": "Sealed hai?", "text": "haan abhi band hai"})
+    assert ans2["value"] == "sealed"
+
     # Voice (mock) and dashboard
     akey = upload("audio", b"RIFF....WAVE", "audio/wav")
     _, text = call("POST", "/api/voice/transcribe", {"key": akey})

@@ -1,6 +1,8 @@
 # Deploying Gift ka Hisaab to AWS, step by step
 
-Everything here runs on the AWS free credits. Stay in the **US East (N. Virginia) us-east-1** region the whole time (top-right of the AWS console).
+Everything here runs on the AWS free credits.
+
+**Region:** free-plan accounts are locked to one region. This project's account uses **Asia Pacific (Sydney) ap-southeast-2**, and `samconfig.toml` is already set to it. Wherever this guide says `us-east-1`, use your account's region instead.
 
 Time needed: about 60–90 minutes the first time.
 

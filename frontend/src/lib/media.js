@@ -49,6 +49,39 @@ export class Recorder {
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
     this.rec.start();
     this.startedAt = Date.now();
+    // Live input level so the user can see the mic is hearing them.
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      this.meterCtx = new Ctx();
+      const src = this.meterCtx.createMediaStreamSource(this.stream);
+      this.analyser = this.meterCtx.createAnalyser();
+      this.analyser.fftSize = 512;
+      src.connect(this.analyser);
+      this.buf = new Uint8Array(this.analyser.fftSize);
+    } catch {
+      this.analyser = null;
+    }
+  }
+
+  level() {
+    if (!this.analyser) return 0;
+    this.analyser.getByteTimeDomainData(this.buf);
+    let sum = 0;
+    for (const v of this.buf) sum += ((v - 128) / 128) ** 2;
+    return Math.min(1, Math.sqrt(sum / this.buf.length) * 4);
+  }
+
+  seconds() {
+    return this.startedAt ? (Date.now() - this.startedAt) / 1000 : 0;
+  }
+
+  _closeMeter() {
+    try {
+      this.meterCtx?.close();
+    } catch {
+      /* ignore */
+    }
+    this.analyser = null;
   }
 
   async stop() {
@@ -57,12 +90,14 @@ export class Recorder {
     this.rec.stop();
     await done;
     this.stream.getTracks().forEach((t) => t.stop());
+    this._closeMeter();
     const blob = new Blob(this.chunks, { type: this.rec.mimeType || "audio/webm" });
     this.rec = null;
     return toWav(blob);
   }
 
   cancel() {
+    this._closeMeter();
     try {
       this.rec?.stop();
       this.stream?.getTracks().forEach((t) => t.stop());
@@ -108,6 +143,34 @@ async function toWav(blob, rate = 16000) {
     out.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
   }
   return new Blob([out], { type: "audio/wav" });
+}
+
+const LANG_KEY = "hisaab.lang";
+export function getLang() {
+  try {
+    return localStorage.getItem(LANG_KEY) || "hi-IN";
+  } catch {
+    return "hi-IN";
+  }
+}
+export function setLang(lang) {
+  try {
+    localStorage.setItem(LANG_KEY, lang);
+  } catch {
+    /* ignore */
+  }
+  window.dispatchEvent(new CustomEvent("hisaab-lang", { detail: lang }));
+}
+
+let current = null;
+export async function speakText(text) {
+  try {
+    const res = await post("/api/voice/speak", { text });
+    current?.pause();
+    current = playSpeech(res.speech);
+  } catch {
+    /* speaking is a bonus; never block the flow */
+  }
 }
 
 export function playSpeech(speech) {

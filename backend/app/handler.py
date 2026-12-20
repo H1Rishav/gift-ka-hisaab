@@ -66,6 +66,18 @@ def gifts_analyze(req):
     return services.analyze_gift(req["uid"], b.get("photoKeys") or [], b.get("note", ""))
 
 
+@route("POST", "/api/gifts/describe")
+def gifts_describe(req):
+    b = req["body"]
+    return services.describe_gift(req["uid"], b.get("text", ""), b.get("photoKeys") or [])
+
+
+@route("POST", "/api/gifts/answer")
+def gifts_answer(req):
+    b = req["body"]
+    return services.answer_question(req["uid"], b.get("field", ""), b.get("question", ""), b.get("text", ""))
+
+
 @route("POST", "/api/gifts/dictation")
 def gifts_dictation(req):
     return services.parse_dictation(req["uid"], req["body"].get("text", ""))
@@ -205,7 +217,7 @@ def event_delete(req, eid):
 
 @route("POST", "/api/voice/transcribe")
 def transcribe(req):
-    return services.transcribe(req["uid"], req["body"].get("key", ""))
+    return services.transcribe(req["uid"], req["body"].get("key", ""), req["body"].get("lang", "hi-IN"))
 
 
 @route("POST", "/api/voice/speak")

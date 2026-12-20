@@ -188,6 +188,40 @@ def analyze_gift(uid, photo_keys, note=""):
     return result
 
 
+def describe_gift(uid, text, photo_keys=None):
+    """Voice-first add: 'Yeh Prestige ka 5 litre cooker hai, Bua ji ne diya'."""
+    text = (text or "").strip()
+    if not text and not photo_keys:
+        raise BadRequest("Gift ke baare mein kuch bolo")
+    said = ai.get_tasks().parse_dictation(text, list_people(uid)) if text else {}
+    result = analyze_gift(uid, photo_keys or [], text)
+    giver = {"name": said.get("giverName", ""), "relation": said.get("relation", ""), "personId": said.get("personId", "")}
+    if said.get("condition") and result["items"]:
+        result["items"][0]["condition"] = said["condition"]
+    if not giver["name"] and not giver["personId"]:
+        result["questions"] = [{"field": "giver", "question": "Yeh gift kisne diya?"}] + result["questions"]
+    result["giver"] = giver
+    result["heard"] = text
+    return result
+
+
+def answer_question(uid, field, question, text):
+    """Turn a spoken or typed answer into a field value: rules first, AI if needed."""
+    value = voice.extract_answer(field, text)
+    if value is None and ai.get_tasks().__class__.__name__ == "BedrockTasks" and text:
+        try:
+            raw = ai.get_tasks().ask_json(
+                ai.GIFT_SYSTEM,
+                f'Question to the couple: "{question}"\nTheir answer: "{text}"\nField: {field}\n'
+                'Return JSON {"value": ...}: a number for capacityLitres/pieces/quantity/priceMin/priceMax, '
+                'one of sealed/new/used for condition, a short name for giver, otherwise short text. Use null if unclear.',
+            )
+            value = raw.get("value")
+        except Exception:
+            value = None
+    return {"field": field, "value": value, "heard": text}
+
+
 def parse_dictation(uid, text):
     if not (text or "").strip():
         raise BadRequest("Nothing was said")
@@ -495,7 +529,7 @@ def dashboard(uid, email=""):
     }
 
 
-def transcribe(uid, key):
+def transcribe(uid, key, lang="hi-IN"):
     if not owns(uid, key):
         raise BadRequest("Recording not found")
-    return voice.transcribe(key)
+    return voice.transcribe(key, lang)

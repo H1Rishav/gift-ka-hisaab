@@ -1434,6 +1434,63 @@ textarea::placeholder {
 }
 .mic-recording {
   background: var(--ink);
+  box-shadow: 0 0 0 calc(var(--lvl, 0) * 22px) rgba(194, 24, 91, 0.28);
+  transition: box-shadow 70ms linear;
+}
+.mic-compact .mic-btn {
+  width: 44px;
+  height: 44px;
+}
+.mic-error {
+  flex-basis: 100%;
+}
+.lang-switch {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--surface);
+}
+.lang-switch button {
+  border: 0;
+  background: transparent;
+  min-height: 32px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lang-switch button.on {
+  background: var(--ink);
+  color: var(--bg);
+}
+.composer .lang-switch {
+  display: none;
+}
+.voice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border: 2px solid var(--accent);
+}
+.or {
+  text-align: center;
+  color: var(--muted);
+  font-weight: 500;
+}
+.ask-answer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ask-answer > input {
+  flex: 1;
+  min-width: 140px;
+}
+.ask.ask-done {
+  background: var(--keep-bg);
 }
 .mic-recording::after {
   content: "";

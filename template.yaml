@@ -8,7 +8,7 @@ Description: >
 Parameters:
   ModelId:
     Type: String
-    Default: us.amazon.nova-2-lite-v1:0
+    Default: global.amazon.nova-2-lite-v1:0
     Description: Bedrock model or inference profile id for Amazon Nova 2 Lite.
   AllowedOrigin:
     Type: String
@@ -145,6 +145,8 @@ Resources:
               Effect: Allow
               Action:
                 - transcribe:StartTranscriptionJob
+                - transcribe:StartStreamTranscription
+                - transcribe:StartStreamTranscriptionWebSocket
                 - transcribe:GetTranscriptionJob
                 - transcribe:DeleteTranscriptionJob
               Resource: "*"

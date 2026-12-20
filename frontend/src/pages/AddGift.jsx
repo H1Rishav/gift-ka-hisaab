@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GiftToken, tokenFor } from "../art/Gifts.jsx";
 import { Didi } from "../art/People.jsx";
 import { Emph, JumpyText, Rotator, toast } from "../components/Fun.jsx";
 import { Choice, Field, MicButton, PhotoPicker } from "../components/Inputs.jsx";
 import { get, post } from "../lib/api.js";
 import { go, rupees } from "../lib/hooks.js";
-import { uploadPhoto } from "../lib/media.js";
+import { speakText, uploadPhoto } from "../lib/media.js";
 
 const LOADING = ["Didi gift ko **ghoor ke** dekh rahi hain...", "**Price tag** dhoondh rahe hain...", "**Masi** se chupke check kar rahe hain...", "Dabba khol ke **soongh** rahe hain..."];
 const CONDITIONS = [
@@ -19,11 +19,61 @@ const CLOSENESS = [
   { value: "friend", label: "Dost" },
   { value: "colleague", label: "Office wale" },
 ];
+const NUMERIC = ["capacityLitres", "pieces", "quantity", "priceMin", "priceMax"];
+const EMPTY_GIVER = { giverId: "", giverName: "", giverRelation: "", giverCloseness: "family" };
 
-function ItemEditor({ item, onChange, questions, photo }) {
+// One of Didi's follow-up questions: answer by voice or by typing.
+function Question({ q, item, giver, onItem, onGiver, i }) {
+  const [heard, setHeard] = useState("");
+  const [busy, setBusy] = useState(false);
+  const isGiver = q.field === "giver";
+  const value = isGiver ? giver.giverName : item[q.field];
+  const answered = value !== undefined && value !== null && value !== "";
+
+  const onSpoken = async (text) => {
+    setHeard(text);
+    setBusy(true);
+    try {
+      const res = await post("/api/gifts/answer", { field: q.field || "notes", question: q.question, text });
+      if (res.value === null || res.value === undefined) {
+        toast("Samajh nahi aaya, likh ke batao.", "error");
+      } else if (isGiver) {
+        onGiver({ ...giver, giverName: String(res.value), giverId: "" });
+      } else {
+        onItem({ ...item, [q.field || "notes"]: res.value });
+      }
+    } catch (e) {
+      toast(e.message, "error");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className={`ask pop-in ${answered ? "ask-done" : ""}`} style={{ animationDelay: `${150 + i * 120}ms` }}>
+      <Didi size={32} />
+      <div className="ask-q">
+        <Emph text={q.question} />
+        <div className="ask-answer">
+          {q.field === "condition" ? (
+            <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onItem({ ...item, condition: v })} name={q.question} />
+          ) : NUMERIC.includes(q.field) ? (
+            <input type="number" min="0" step="0.5" value={item[q.field] ?? ""} onChange={(e) => onItem({ ...item, [q.field]: e.target.value === "" ? null : Number(e.target.value) })} aria-label={q.question} />
+          ) : isGiver ? (
+            <input value={giver.giverName} onChange={(e) => onGiver({ ...giver, giverName: e.target.value, giverId: "" })} placeholder="Bua ji" aria-label={q.question} />
+          ) : (
+            <input value={item[q.field] ?? ""} onChange={(e) => onItem({ ...item, [q.field || "notes"]: e.target.value })} aria-label={q.question} />
+          )}
+          <MicButton compact onText={onSpoken} label="Bol ke jawab do" disabled={busy} />
+        </div>
+        {heard && <span className="hint">Suna: "{heard}"</span>}
+      </div>
+    </div>
+  );
+}
+
+function ItemEditor({ item, onChange, photo }) {
   const set = (k) => (e) => onChange({ ...item, [k]: e.target.value });
   const num = (k) => (e) => onChange({ ...item, [k]: e.target.value === "" ? null : Number(e.target.value) });
-  const asked = new Set(questions.map((q) => q.field));
   return (
     <div className="card item-card pop-in">
       <div className="item-head">
@@ -36,21 +86,6 @@ function ItemEditor({ item, onChange, questions, photo }) {
           </p>
         </div>
       </div>
-      {questions.map((q, i) => (
-        <div key={i} className="ask pop-in" style={{ animationDelay: `${200 + i * 120}ms` }}>
-          <Didi size={32} />
-          <div className="ask-q">
-            <Emph text={q.question} />
-            {q.field === "condition" ? (
-              <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onChange({ ...item, condition: v })} name={q.question} />
-            ) : ["capacityLitres", "pieces", "quantity", "priceMin", "priceMax"].includes(q.field) ? (
-              <input type="number" min="0" step="0.5" value={item[q.field] ?? ""} onChange={num(q.field)} />
-            ) : (
-              <input value={item[q.field] ?? ""} onChange={set(q.field || "notes")} />
-            )}
-          </div>
-        </div>
-      ))}
       <div className="grid-2">
         <Field label="Brand">
           <input value={item.brand} onChange={set("brand")} />
@@ -61,7 +96,7 @@ function ItemEditor({ item, onChange, questions, photo }) {
         <Field label="Size">
           <input value={item.size} onChange={set("size")} placeholder="5 L, 32 pieces, M" />
         </Field>
-        {!asked.has("capacityLitres") && (item.category === "cookware" || item.capacityLitres) && (
+        {(item.category === "cookware" || item.capacityLitres) && (
           <Field label="Litres">
             <input type="number" min="0" step="0.5" value={item.capacityLitres ?? ""} onChange={num("capacityLitres")} />
           </Field>
@@ -76,28 +111,32 @@ function ItemEditor({ item, onChange, questions, photo }) {
           </span>
         </Field>
       </div>
-      {!asked.has("condition") && (
-        <Field label="Condition">
-          <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onChange({ ...item, condition: v })} name="Condition" />
-        </Field>
-      )}
+      <Field label="Condition">
+        <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onChange({ ...item, condition: v })} name="Condition" />
+      </Field>
     </div>
   );
 }
 
 export default function AddGift() {
-  const [step, setStep] = useState("photo");
+  const [step, setStep] = useState("start");
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState("");
   const [photoKey, setPhotoKey] = useState(null);
   const [result, setResult] = useState(null);
   const [items, setItems] = useState([]);
   const [people, setPeople] = useState([]);
-  const [giver, setGiver] = useState({ giverId: "", giverName: "", giverRelation: "", giverCloseness: "family" });
+  const [giver, setGiver] = useState(EMPTY_GIVER);
   const [heard, setHeard] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
+  const [voiceOn, setVoiceOn] = useState(true);
+  const spokeFor = useRef(null);
+
+  useEffect(() => {
+    get("/api/people").then((r) => setPeople(r.people)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!files[0]) return setPreviewUrl(null);
@@ -106,41 +145,59 @@ export default function AddGift() {
     return () => URL.revokeObjectURL(url);
   }, [files]);
 
+  // Didi asks her follow-up questions out loud once per result.
   useEffect(() => {
-    get("/api/people").then((r) => setPeople(r.people)).catch(() => {});
-  }, []);
+    if (step !== "review" || !result || !voiceOn || spokeFor.current === result) return;
+    spokeFor.current = result;
+    const qs = (result.questions || []).map((q) => q.question).join(" ");
+    const line = (result.reaction || "").replace(/\*\*/g, "");
+    speakText(qs ? `${line} ${qs}` : line);
+  }, [step, result, voiceOn]);
 
-  const analyze = async () => {
+  const uploadAll = async () => {
+    const keys = [];
+    for (const f of files) keys.push(await uploadPhoto(f));
+    setPhotoKey(keys[0] || null);
+    return keys;
+  };
+
+  const applyResult = (res) => {
+    setResult(res);
+    setItems(res.items);
+    if (res.giver && (res.giver.name || res.giver.personId)) {
+      const known = people.find((p) => p.id === res.giver.personId);
+      setGiver((g) => ({ ...g, giverId: res.giver.personId || "", giverName: known?.name || res.giver.name, giverRelation: res.giver.relation || g.giverRelation }));
+    }
+    setStep("review");
+  };
+
+  // Path 1: speak the whole gift ("Yeh Prestige ka 5 litre cooker hai, Bua ji ne diya").
+  const describe = async (text) => {
     setError("");
-    if (!files.length && !note.trim()) return setError("Photo do ya bolo/likho kya gift hai.");
+    setHeard(text);
     setStep("analyzing");
     try {
-      const keys = [];
-      for (const f of files) keys.push(await uploadPhoto(f));
-      setPhotoKey(keys[0] || null);
-      const res = await post("/api/gifts/analyze", { photoKeys: keys, note });
-      setResult(res);
-      setItems(res.items);
-      setStep("review");
+      const keys = await uploadAll();
+      applyResult(await post("/api/gifts/describe", { text, photoKeys: keys }));
     } catch (e) {
       setError(e.message);
-      setStep("photo");
+      setStep("start");
     }
   };
 
-  const onHeard = async (text) => {
-    setHeard(text);
+  // Path 2: photo (+ optional typed note), giver asked afterwards.
+  const analyze = async () => {
+    setError("");
+    if (!files.length && !note.trim()) return setError("Photo do, ya mic dabake gift ke baare mein bolo.");
+    setStep("analyzing");
     try {
-      const d = await post("/api/gifts/dictation", { text });
-      setGiver((g) => ({
-        ...g,
-        giverId: d.personId || "",
-        giverName: d.giverName || g.giverName,
-        giverRelation: d.relation || g.giverRelation,
-      }));
-      if (step === "photo" && !note && d.itemName) setNote(d.itemName);
+      const keys = await uploadAll();
+      const res = await post(note.trim() ? "/api/gifts/describe" : "/api/gifts/analyze", note.trim() ? { text: note, photoKeys: keys } : { photoKeys: keys, note });
+      if (!res.giver) res.questions = [...(res.questions || []), { field: "giver", question: "Yeh gift kisne diya?" }];
+      applyResult(res);
     } catch (e) {
       setError(e.message);
+      setStep("start");
     }
   };
 
@@ -152,45 +209,57 @@ export default function AddGift() {
       setSaved(res);
       setStep("saved");
       toast(`**${res.gifts[0].name}** pile mein add ho gaya!`);
+      if (voiceOn) speakText(`${res.gifts[0].name} pile mein add ho gaya!`);
     } catch (e) {
       setError(e.message);
     }
   };
 
   const reset = () => {
-    setStep("photo");
+    setStep("start");
     setFiles([]);
     setNote("");
     setResult(null);
     setItems([]);
     setHeard("");
     setSaved(null);
-    setGiver({ giverId: "", giverName: "", giverRelation: "", giverCloseness: "family" });
+    setPhotoKey(null);
+    setGiver(EMPTY_GIVER);
+    spokeFor.current = null;
   };
 
+  const questions = result?.questions || [];
   return (
     <div className="page add-page">
-      <h1 className="page-title">Gift add karo</h1>
+      <div className="page-head">
+        <h1 className="page-title">Gift add karo</h1>
+        <label className="toggle">
+          <input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} />
+          <span>Didi bol ke poochhe</span>
+        </label>
+      </div>
 
-      {step === "photo" && (
+      {step === "start" && (
         <div className="stack pop-in">
+          <section className="card voice-card">
+            <h2 className="block-title">Bol ke add karo</h2>
+            <p className="hint">
+              <Emph text='Mic dabao aur bolo: **"Yeh Prestige ka 5 litre cooker hai, Bua ji ne diya"**. Jo baaki hoga, Didi pooch legi.' />
+            </p>
+            <MicButton big onText={describe} label="Dabao aur bolo" />
+            {heard && <p className="heard">"{heard}"</p>}
+          </section>
+
+          <p className="or">ya</p>
+
           <section className="card">
-            <h2 className="block-title">1. Photo</h2>
-            <p className="hint">Dabba, tag ya gift khud. 3 photos tak.</p>
+            <h2 className="block-title">Photo se add karo</h2>
+            <p className="hint">Dabba, tag ya gift khud. 3 photos tak. Photo ke baad bhi mic se bol sakte ho.</p>
             <PhotoPicker files={files} onChange={setFiles} />
-            <Field label="Kuch batana hai? (optional)" hint="Jaise: 5 litre, sealed hai, ya bina photo ke 'dinner set'">
+            <Field label="Kuch batana hai? (optional)" hint="Jaise: 5 litre, sealed hai, Bua ji ne diya">
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Yeh Prestige ka 5 litre cooker hai" />
             </Field>
-          </section>
-          <section className="card">
-            <h2 className="block-title">2. Kisne diya?</h2>
-            <MicButton onText={onHeard} label='Bolo: "Yeh cooker Bua ji ne diya"' />
-            {heard && <p className="heard">"{heard}"</p>}
-            {giver.giverName && (
-              <p className="hint">
-                Giver: <b>{giver.giverName}</b>
-              </p>
-            )}
+            {files.length > 0 && <MicButton onText={describe} label="Photo ke saath bol ke batao" />}
           </section>
           {error && <p className="error-note">{error}</p>}
           <button type="button" className="btn btn-primary btn-lg" onClick={analyze}>
@@ -205,6 +274,7 @@ export default function AddGift() {
             {previewUrl ? <img src={previewUrl} alt="" /> : <GiftToken type="box" size={120} />}
             <span className="scan-line" />
           </div>
+          {heard && <p className="heard">"{heard}"</p>}
           <p className="loading-line">
             <Rotator lines={LOADING} every={1700} />
           </p>
@@ -217,13 +287,23 @@ export default function AddGift() {
             <Didi size={52} className="pop-in" />
             <JumpyText text={result.reaction} className="reaction-text" />
           </div>
+          {heard && <p className="heard">Aapne kaha: "{heard}"</p>}
+
+          {questions.length > 0 && (
+            <section className="card stack">
+              <h2 className="block-title">Didi ke sawaal</h2>
+              {questions.map((q, i) => (
+                <Question key={`${q.field}-${i}`} q={q} i={i} item={items[0]} giver={giver} onItem={(v) => setItems(items.map((x, j) => (j === 0 ? v : x)))} onGiver={setGiver} />
+              ))}
+            </section>
+          )}
+
           {items.map((it, i) => (
-            <ItemEditor key={i} item={it} photo={i === 0 && files[0] ? previewUrl : null} questions={i === 0 ? result.questions || [] : []} onChange={(v) => setItems(items.map((x, j) => (j === i ? v : x)))} />
+            <ItemEditor key={i} item={it} photo={i === 0 ? previewUrl : null} onChange={(v) => setItems(items.map((x, j) => (j === i ? v : x)))} />
           ))}
+
           <section className="card stack">
             <h2 className="block-title">Kisne diya?</h2>
-            <MicButton onText={onHeard} label="Bol ke batao" />
-            {heard && <p className="heard">"{heard}"</p>}
             {people.length > 0 && (
               <Choice
                 name="Pick a relative"
