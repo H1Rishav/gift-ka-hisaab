@@ -2182,3 +2182,116 @@ textarea::placeholder {
     position: relative;
   }
 }
+
+/* ------------------------------------------------ sorting feedback */
+.changes .change-list,
+.home-items .change-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  display: grid;
+  gap: 12px;
+}
+.change-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.change-list a {
+  text-decoration: none;
+}
+.change-list .chip {
+  margin-left: 2px;
+}
+.home-items {
+  border-color: var(--marigold);
+  background: #fffaf0;
+}
+.home-item {
+  display: grid !important;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+.home-item > span {
+  display: flex;
+  flex-direction: column;
+}
+.verdict {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  text-align: left;
+  text-decoration: none;
+  max-width: 560px;
+}
+.verdict > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.saved .changes,
+.saved .home-items {
+  max-width: 560px;
+  width: 100%;
+  text-align: left;
+}
+.item-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  color: var(--muted);
+}
+.checklist {
+  border: 2px solid var(--ink);
+}
+.steps-list {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.steps-list li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.steps-list a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+}
+.steps-list .tick {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin-top: 2px;
+}
+.steps-list li.done .tick {
+  background: var(--mehendi);
+  border-color: var(--mehendi);
+  color: #fff;
+}
+.steps-list li.done b {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.stat-given .stat-value {
+  color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .home-item {
+    grid-template-columns: auto 1fr !important;
+  }
+  .home-item > button {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

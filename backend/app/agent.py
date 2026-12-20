@@ -21,11 +21,16 @@ Today is {today} (India time).
 
 Rules:
 - Use tools to read or change data before answering. Never invent gifts, relatives, prices, events or places.
+- Donation or "daan" questions: always call donation_places and name only the places it returns, verified ones first, with drive time if given.
+- Keep gift, people and place names exactly as the tools give them, in English letters, even in a Devanagari reply.
+- "Kitne X hain" or "kya rakh rahe hain": call list_gifts and count from it. Selling: call list_gifts with status sell, then sell_listing if they want a listing.
+- Gift for an event: call upcoming_events, then suggest_gift for the matching event (by host name or title).
 - Keep / re-gift / sell / donate decisions come from the sort_pile tool, which uses fixed rules. Explain them; change a gift's status only when the couple asks.
 - Never suggest giving a gift back to the person or family who gave it, or to anyone attending the same event.
 - If something needed is missing (like a date), ask one short question.
 - Reply in the couple's language. If they write Hindi in Devanagari, reply in Devanagari Hindi. Otherwise reply in simple Hinglish.
-- Keep replies under 60 words, with at most one light joke. When you did something, say exactly what you did."""
+- Keep replies under 60 words, with at most one light joke. When you did something, say exactly what you did.
+- Name gifts as the tools name them. Use **bold** only for a gift or place name."""
 
 
 # ------------------------------------------------------------------ tools
@@ -58,7 +63,7 @@ class Tools:
         "add_relative": ("Add a relative. closeness: close, family, friend, colleague.",
                          {"name": {"type": "string"}, "relation": {"type": "string"}, "family_name": {"type": "string"},
                           "closeness": {"type": "string"}}, ["name"]),
-        "home_summary": ("Household size, city, what the home needs and free space found in room scans.", {}, []),
+        "home_summary": ("Household size, family type, city, what the home needs, free space, old things found in room scans and what to clear out.", {}, []),
         "sell_listing": ("Write a resale listing for a gift marked sell.", {"gift_id": {"type": "string"}}, ["gift_id"]),
     }
 
@@ -117,8 +122,10 @@ class Tools:
 
     def t_donation_places(self, gift_id="", category=""):
         res = services.donate_options(self.uid, gift_id or None, category or None)
+        places = sorted(res["places"], key=lambda p: not p.get("verified"))[:5]
         return {"places": [{"name": p["name"], "minutes": (p.get("drive") or {}).get("minutes"), "mode": p.get("mode"),
-                            "verified": p.get("verified")} for p in res["places"][:5]]}
+                            "verified": bool(p.get("verified")), "note": p.get("note", "")} for p in places],
+                "tip": "Name the verified places first; they are checked by hand. Map results: say 'call before you go'."}
 
     def t_family(self):
         hh = {h["id"]: h["name"] for h in services.list_households(self.uid)}
@@ -133,9 +140,12 @@ class Tools:
     def t_home_summary(self):
         profile = services.get_profile(self.uid)
         rooms = services.list_rooms(self.uid)
+        owned = rules.owned_items(rooms)
         return {"city": catalog.CITY_LABELS.get(profile.get("city"), ""), "householdSize": profile.get("householdSize"),
-                "familyType": profile.get("familyType"), "needs": profile.get("needs"),
-                "space": rules.area_space(rooms), "rooms": [r.get("name") for r in rooms]}
+                "familyType": profile.get("familyType"), "livesWith": profile.get("livesWith"), "needs": profile.get("needs"),
+                "space": rules.area_space(rooms), "rooms": [r.get("name") for r in rooms],
+                "oldThingsAtHome": [o["name"] for v in owned.values() for o in v if o["condition"] in rules.WORN],
+                "toClearOut": [h["why"] for h in services.home_items(self.uid) if not h["done"]]}
 
     def t_sell_listing(self, gift_id):
         res = services.listing(self.uid, gift_id)
@@ -309,30 +319,117 @@ def _run_converse(tools, system, history, message):
     return "Bahut saara kaam ho gaya! Ek baar dekh lo, kuch aur chahiye toh batao."
 
 
-def _run_mock(tools, message):
+# ------------------------------------------------------------------ grounded answers
+# The questions couples ask most get answers computed from their own data, so counts, prices and
+# places are always right. Nova (through Strands) handles everything else with the same tools.
+
+LABEL_HI = {"keep": "Rakho", "regift": "Aage do", "sell": "Becho", "donate": "Daan", "unsorted": "sort baaki", "given": "de diya"}
+LABEL_EN = {"keep": "keep", "regift": "pass on", "sell": "sell", "donate": "donate", "unsorted": "not sorted", "given": "given"}
+
+
+def _english(message):
     m = message.lower()
-    if re.search(r"sort|sorting|छांट|hisaab karo|arrange", m):
-        res = tools.run("sort_pile", {})
-        c = res["counts"]
-        return f"Ho gaya! {c['keep']} rakhne hain, {c['regift']} aage dene hain, {c['sell']} bechne hain aur {c['donate']} daan. {res['message'].replace('**', '')}"
-    if re.search(r"donate|daan|ngo|दान", m):
-        res = tools.run("donation_places", {"category": "clothing"})
-        top = res["places"][:2]
-        names = " aur ".join(f"{p['name']}" + (f" ({p['minutes']} min)" if p.get("minutes") else "") for p in top)
-        return f"Kapde ke liye {names} best hain. Jaane se pehle call kar lena!"
-    if re.search(r"event|function|griha|party|kya du|kya de|gift kya|tyohaar|festival", m):
+    return not re.search(r"[\u0900-\u097F]", message) and bool(re.search(r"\b(what|which|how|where|should|my|the|is|are|do|for)\b", m)) \
+        and not re.search(r"\b(hai|hain|kya|kaise|kahan|kitne|mera|mere|karo|karu|du|dun|ko|ka|ki|ke)\b", m)
+
+
+def _types_in(text):
+    from .ai import MOCK_TYPES
+
+    return [(t, c, n) for words, t, c, n in MOCK_TYPES if any(w in text for w in words)]
+
+
+def _grounded(tools, message):
+    from .translit import roman
+
+    m = f"{message.lower()} {roman(message).lower()}"
+    en = _english(message)
+    label = LABEL_EN if en else LABEL_HI
+    types = _types_in(m)
+
+    if re.search(r"\bsell|bech|बेच|बिक|olx|resale|quikr", m):
+        gifts = sorted(tools.run("list_gifts", {"status": "sell"})["gifts"], key=lambda g: -(g.get("priceApprox") or 0))
+        tools.actions.append("Checked the Becho list")
+        if not gifts:
+            return ("Nothing is in Sell right now. Expensive sealed gifts you don't need land there after sorting."
+                    if en else "Abhi Becho mein kuch nahi hai. Mehnge sealed gifts jo chahiye nahi, sort ke baad wahan aate hain.")
+        top = gifts[0]
+        price, resale = top["priceApprox"], int(top["priceApprox"] * 0.7)
+        rest = ", ".join(g["name"] for g in gifts[1:3])
+        if en:
+            return (f"Sell the **{top['name']}** first: about ₹{rules.rupees(resale)} on OLX (new it costs ~₹{rules.rupees(price)})."
+                    + (f" Also in Sell: {rest}." if rest else "") + " Open the gift and tap 'Bechne ki listing likho' for a ready listing.")
+        return (f"Sabse pehle **{top['name']}** becho: OLX pe ~₹{rules.rupees(resale)} milenge (naya ~₹{rules.rupees(price)} ka hai)."
+                + (f" Becho mein aur: {rest}." if rest else "") + " Gift kholo aur 'Bechne ki listing likho' dabao, listing taiyaar.")
+
+    if re.search(r"daan|\bdan\b|dan kar|दान|donat|\bngo", m):
+        category = types[0][1] if types else None
+        if not category:
+            donate = tools.run("list_gifts", {"status": "donate"})["gifts"]
+            category = donate[0]["category"] if donate else "clothing"
+        places = tools.run("donation_places", {"category": category})["places"]
+        tools.actions.append(f"Found donation places for {category.replace('_', ' ')}")
+        if not places:
+            return "I couldn't find a place nearby. Set your city in Ghar first." if en else "Paas mein jagah nahi mili. Pehle Ghar mein city set karo."
+
+        def line(p):
+            pickup = p.get("mode") == "pickup"
+            when = f"{p['minutes']} min drive" if p.get("minutes") else (
+                ("they pick up from home" if pickup else "drop-off centre") if en else ("ghar se pickup" if pickup else "drop karna hoga"))
+            tag = ("checked" if en else "verified") if p["verified"] else ("on the map, call first" if en else "map se, pehle call karna")
+            return f"**{p['name']}** ({when}, {tag})"
+        top = "; ".join(line(p) for p in places[:3])
+        return f"Donate here: {top}." if en else f"Daan ke liye: {top}."
+
+    if re.search(r"shaadi|shadi|wedding|kya du|kya dun|kya de|क्या दू|gift for|function|griha|birthday|party|tyohaar|festival|"
+                 r"diwali|holi|lohri|eid|christmas|sankranti|pongal", m):
         events = tools.run("upcoming_events", {})["events"]
         if not events:
-            return "Calendar khaali hai. Bolo kaunsa function hai aur kab, main add kar deti hoon."
-        e = next((x for x in events if x["type"] != "festival"), events[0])
+            return "Your calendar is empty. Tell me the function and date and I'll add it." if en \
+                else "Calendar khaali hai. Bolo kaunsa function hai aur kab, main add kar deti hoon."
+        stop = {"shaadi", "ki", "ka", "ke", "day", "the", "and", "pehla", "after", "approx"}
+        named = [e for e in events if any(w in m for w in re.findall(r"[a-z]{3,}", f"{e['title']} {e.get('host', '')}".lower()) if w not in stop)]
+        e = named[0] if named else next((x for x in events if x["type"] != "festival"), events[0])
         res = tools.run("suggest_gift", {"event_id": e["id"]})
-        if res["picks"]:
-            return f"{e['title']} ({e['date']}) ke liye: {res['picks'][0]['name']} perfect rahega. {res['picks'][0]['why'][0] if res['picks'][0]['why'] else ''}"
-        return res["message"] or "Pile mein abhi koi safe gift nahi hai."
-    if re.search(r"kitne|how many|count|list", m):
-        res = tools.run("list_gifts", {})
-        return f"Pile mein {res['count']} gifts hain. Bolo toh abhi sort kar doon?"
-    return "Main Hisaab Didi hoon! Bolo: 'pile sort karo', 'Mausi ke griha pravesh pe kya du?' ya 'kapde kahan daan karu?'"
+        if not res["picks"]:
+            return res["message"] or ("No safe gift in the pile for this one." if en else "Pile mein is function ke liye koi safe gift nahi.")
+        picks = "; ".join(f"**{p['name']}**" + (f" ({p['why'][0].rstrip('.')})" if p["why"] else "") for p in res["picks"][:2])
+        skipped = len(res["skipped"])
+        if en:
+            return (f"For {e['title']} ({e['date']}): {picks}." + (f" I left out {skipped} gift(s) from people who will be there." if skipped else ""))
+        return (f"{e['title']} ({e['date']}) ke liye: {picks}." + (f" {skipped} gift chhod diye, unke dene wale wahan honge." if skipped else ""))
+
+    if re.search(r"kitne|kitane|कितने|how many|kaun sa|kaunsa|कौन सा|which|list|dikhao", m):
+        gifts = tools.run("list_gifts", {})["gifts"]
+        tools.actions.append("Counted the pile")
+        if types:
+            wanted = {t for t, _, _ in types}
+            from .rules import norm_type
+
+            gifts = [g for g in gifts if norm_type(g.get("name")) in wanted or any(w in (g["name"] or "").lower() for w in (n.lower() for _, _, n in types))]
+            what = types[0][2].lower()
+        else:
+            what = "gift"
+        if not gifts:
+            return f"No {what} in the pile yet." if en else f"Pile mein abhi koi {what} nahi hai."
+        listed = ", ".join(f"{g['name']} ({label.get(g['status'], g['status'])})" for g in gifts[:6])
+        kept = sum(1 for g in gifts if g["status"] == "keep")
+        if en:
+            return f"You have {len(gifts)} {what}{'s' if len(gifts) > 1 else ''}: {listed}. Keeping {kept}."
+        return f"Pile mein {len(gifts)} {what} hain: {listed}. Rakh rahe hain {kept}."
+
+    if re.search(r"\bsort|छांट|hisaab kar|arrange", m):
+        res = tools.run("sort_pile", {})
+        c = res["counts"]
+        if en:
+            return f"Done! Keep {c['keep']}, pass on {c['regift']}, sell {c['sell']}, donate {c['donate']}."
+        return f"Ho gaya! {c['keep']} rakhne hain, {c['regift']} aage dene hain, {c['sell']} bechne hain aur {c['donate']} daan."
+    return None
+
+
+def _run_mock(tools, message):
+    return _grounded(tools, message) or \
+        "Main Hisaab Didi hoon! Bolo: 'pile sort karo', 'Rohan ki shaadi mein kya du?', 'kitne cooker hain?' ya 'mixer kahan daan karu?'"
 
 
 def run(uid, message):
@@ -343,7 +440,10 @@ def run(uid, message):
     history = _history(uid)
     system = SYSTEM.format(today=dt.datetime.now(services.IST).strftime("%A, %d %B %Y"))
     engine = "mock"
-    if config.settings.is_aws_ai:
+    grounded = _grounded(tools, message)
+    if grounded:
+        reply, engine = grounded, "rules"
+    elif config.settings.is_aws_ai:
         try:
             reply, engine = _run_strands(tools, system, history, message), "strands"
         except Exception as exc:  # Strands missing or failed: same tools, plain Converse loop

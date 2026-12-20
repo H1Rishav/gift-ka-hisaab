@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { GiftToken, tokenFor } from "../art/Gifts.jsx";
 import { Didi } from "../art/People.jsx";
+import Bin, { BIN_LABELS } from "../art/Bins.jsx";
 import { Emph, JumpyText, Rotator, toast } from "../components/Fun.jsx";
+import { Changes, HomeItems } from "./Pile.jsx";
 import { Choice, Field, MicButton, PhotoPicker } from "../components/Inputs.jsx";
 import { get, post } from "../lib/api.js";
 import { go, rupees } from "../lib/hooks.js";
@@ -71,7 +73,8 @@ function Question({ q, item, giver, onItem, onGiver, i }) {
   );
 }
 
-function ItemEditor({ item, onChange, photo }) {
+function ItemEditor({ item, onChange, photo, hideCondition }) {
+  const [open, setOpen] = useState(false);
   const set = (k) => (e) => onChange({ ...item, [k]: e.target.value });
   const num = (k) => (e) => onChange({ ...item, [k]: e.target.value === "" ? null : Number(e.target.value) });
   return (
@@ -86,7 +89,16 @@ function ItemEditor({ item, onChange, photo }) {
           </p>
         </div>
       </div>
-      <div className="grid-2">
+      <p className="item-summary">
+        {[item.brand, item.colour, item.size, item.capacityLitres ? `${item.capacityLitres} L` : "", item.pieces ? `${item.pieces} pieces` : "", (item.quantity || 1) > 1 ? `${item.quantity} pcs` : ""]
+          .filter(Boolean)
+          .join(" · ") || "Details nahi mile"}
+        <button type="button" className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? "Band karo" : "Details badlo"}
+        </button>
+      </p>
+      {open && (
+      <div className="grid-2 pop-in">
         <Field label="Brand">
           <input value={item.brand} onChange={set("brand")} />
         </Field>
@@ -101,6 +113,11 @@ function ItemEditor({ item, onChange, photo }) {
             <input type="number" min="0" step="0.5" value={item.capacityLitres ?? ""} onChange={num("capacityLitres")} />
           </Field>
         )}
+        {(["dinnerware", "cookware"].includes(item.category) || item.pieces) && (
+          <Field label="Set mein pieces">
+            <input type="number" min="1" value={item.pieces ?? ""} onChange={num("pieces")} />
+          </Field>
+        )}
         <Field label="Kitne hain?">
           <input type="number" min="1" value={item.quantity ?? 1} onChange={num("quantity")} />
         </Field>
@@ -111,9 +128,12 @@ function ItemEditor({ item, onChange, photo }) {
           </span>
         </Field>
       </div>
-      <Field label="Condition">
-        <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onChange({ ...item, condition: v })} name="Condition" />
-      </Field>
+      )}
+      {!hideCondition && (
+        <Field label="Condition">
+          <Choice options={CONDITIONS} value={item.condition} onChange={(v) => onChange({ ...item, condition: v })} name="Condition" />
+        </Field>
+      )}
     </div>
   );
 }
@@ -166,7 +186,7 @@ export default function AddGift() {
     setItems(res.items);
     if (res.giver && (res.giver.name || res.giver.personId)) {
       const known = people.find((p) => p.id === res.giver.personId);
-      setGiver((g) => ({ ...g, giverId: res.giver.personId || "", giverName: known?.name || res.giver.name, giverRelation: res.giver.relation || g.giverRelation }));
+      setGiver((g) => ({ ...g, giverId: res.giver.personId || "", giverName: known?.name || res.giver.name, giverRelation: res.giver.relation || g.giverRelation, giverCloseness: known?.closeness || res.giver.closeness || g.giverCloseness }));
     }
     setStep("review");
   };
@@ -209,7 +229,8 @@ export default function AddGift() {
       setSaved(res);
       setStep("saved");
       toast(`**${res.gifts[0].name}** pile mein add ho gaya!`);
-      if (voiceOn) speakText(`${res.gifts[0].name} pile mein add ho gaya!`);
+      const verdict = res.gifts[0].decision ? `Didi ka faisla: ${BIN_LABELS[res.gifts[0].decision.action]}.` : "";
+      if (voiceOn) speakText(`${res.gifts[0].name} pile mein add ho gaya! ${verdict}`);
     } catch (e) {
       setError(e.message);
     }
@@ -299,7 +320,7 @@ export default function AddGift() {
           )}
 
           {items.map((it, i) => (
-            <ItemEditor key={i} item={it} photo={i === 0 ? previewUrl : null} onChange={(v) => setItems(items.map((x, j) => (j === i ? v : x)))} />
+            <ItemEditor key={i} item={it} photo={i === 0 ? previewUrl : null} hideCondition={i === 0 && questions.some((q) => q.field === "condition")} onChange={(v) => setItems(items.map((x, j) => (j === i ? v : x)))} />
           ))}
 
           <section className="card stack">
@@ -342,6 +363,19 @@ export default function AddGift() {
         <div className="saved pop-in">
           <GiftToken type={tokenFor(saved.gifts[0])} size={96} className="saved-token" />
           <JumpyText text={`**${saved.gifts[0].name}** pile mein! ${saved.giver ? `${saved.giver.name} ko thank you bolna mat bhoolna.` : ""}`} className="reaction-text" />
+          {saved.gifts[0].decision && (
+            <a className="card verdict pop-in" href={`#/app/gift/${saved.gifts[0].id}`}>
+              <Bin type={saved.gifts[0].decision.action} size={56} />
+              <span>
+                <b>
+                  <Emph text={`Didi ka faisla: **${BIN_LABELS[saved.gifts[0].decision.action]}**`} />
+                </b>
+                <span className="hint">{saved.gifts[0].decision.reasons.map((r) => r.text).join(" ")}</span>
+              </span>
+            </a>
+          )}
+          <Changes changes={saved.changes} />
+          <HomeItems items={saved.home} />
           <div className="row">
             <button type="button" className="btn btn-primary" onClick={reset}>
               Ek aur add karo

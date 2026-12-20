@@ -1,0 +1,632 @@
+{
+  "about": "20 wedding gifts, 2 room scans, 1 shaadi and 4 questions for Didi. 'say' is the voice note Polly speaks (Kajal voice). 'said' lists what the voice note already tells, so a question about it is counted as a wasted question. 'expect.actions' are the bins that are fine for that gift after the whole pile is sorted.",
+  "profile": {
+    "displayName": "Riya & Arjun",
+    "city": "pune",
+    "householdSize": 5,
+    "familyType": "joint",
+    "livesWith": "parents",
+    "setupDone": true,
+    "needs": []
+  },
+  "rooms": [
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "lang": "hi-IN",
+      "image_query": [
+        "indian kitchen steel utensils shelf",
+        "kitchen utensils shelf india",
+        "indian kitchen"
+      ],
+      "say": "यह हमारी kitchen है। एक पुराना तीन litre का cooker है जो घिस गया है, और एक पुराना mixer है जो ठीक से नहीं चलता। ऊपर की shelf खाली है।",
+      "answers": [
+        {
+          "if": [
+            "microwave",
+            "oven",
+            "otg"
+          ],
+          "say": "नहीं, microwave नहीं है।"
+        },
+        {
+          "if": [
+            "jagah",
+            "space",
+            "shelf",
+            "khaali",
+            "जगह"
+          ],
+          "say": "हाँ, ऊपर की shelf में काफ़ी जगह है।"
+        },
+        {
+          "if": [
+            "cooker",
+            "कुकर"
+          ],
+          "say": "हाँ, वह cooker बहुत पुराना है।"
+        },
+        {
+          "if": [
+            "mixer",
+            "mixie",
+            "मिक्सी"
+          ],
+          "say": "Mixer पुराना है, बदलना है।"
+        },
+        {
+          "if": [],
+          "say": "पता नहीं।"
+        }
+      ],
+      "expect": {
+        "old": [
+          "pressure_cooker",
+          "mixer_grinder"
+        ],
+        "needs": [
+          "microwave"
+        ]
+      }
+    },
+    {
+      "id": "almirah",
+      "name": "Almirah",
+      "lang": "hi-IN",
+      "image_query": [
+        "wardrobe with sarees",
+        "saree wardrobe",
+        "clothes wardrobe shelves"
+      ],
+      "say": "यह मेरी almirah है। इसमें दो लाल silk की साड़ियाँ हैं और तीन नीली कुर्तियाँ। जगह बहुत कम बची है।",
+      "answers": [
+        {
+          "if": [
+            "jagah",
+            "space",
+            "khaali",
+            "जगह"
+          ],
+          "say": "नहीं, जगह नहीं है।"
+        },
+        {
+          "if": [
+            "saree",
+            "sari",
+            "साड़ी"
+          ],
+          "say": "हाँ, दो लाल साड़ियाँ हैं।"
+        },
+        {
+          "if": [],
+          "say": "पता नहीं।"
+        }
+      ],
+      "expect": {
+        "space": "none"
+      }
+    }
+  ],
+  "gifts": [
+    {
+      "id": "01-cooker-prestige",
+      "lang": "hi-IN",
+      "image_query": [
+        "pressure cooker",
+        "stainless steel pressure cooker"
+      ],
+      "say": "यह Prestige का पाँच litre का pressure cooker है, बुआ जी ने दिया। डिब्बा अभी भी sealed है।",
+      "said": [
+        "brand",
+        "capacityLitres",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "pressure_cooker",
+        "giver": "Bua ji",
+        "condition": "sealed",
+        "capacityLitres": 5,
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "02-cooker-hawkins",
+      "lang": "hi-IN",
+      "image_query": [
+        "aluminium pressure cooker",
+        "pressure cooker india"
+      ],
+      "say": "Hawkins का तीन litre का cooker, शर्मा uncle ने दिया। Sealed pack है।",
+      "said": [
+        "brand",
+        "capacityLitres",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "pressure_cooker",
+        "giver": "Sharma uncle",
+        "condition": "sealed",
+        "capacityLitres": 3,
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "03-cooker-extra",
+      "lang": "hi-IN",
+      "noise": true,
+      "image_query": [
+        "pressure cooker kitchen",
+        "cooker whistle"
+      ],
+      "say": "एक और cooker आ गया! Pigeon का पाँच litre, दोस्त रोहन ने दिया। डिब्बा खुल गया है पर use नहीं हुआ।",
+      "said": [
+        "brand",
+        "capacityLitres",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "pressure_cooker",
+        "giver": "Rohan",
+        "condition": "new",
+        "capacityLitres": 5,
+        "actions": [
+          "regift",
+          "donate",
+          "sell"
+        ]
+      }
+    },
+    {
+      "id": "04-mixer-bajaj",
+      "lang": "hi-IN",
+      "image_query": [
+        "mixer grinder",
+        "indian mixer grinder jars"
+      ],
+      "say": "Bajaj का mixer grinder, तीन jar वाला, चाची ने दिया। बिलकुल नया, sealed।",
+      "said": [
+        "brand",
+        "pieces",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "mixer_grinder",
+        "giver": "Chachi",
+        "condition": "sealed",
+        "actions": [
+          "keep"
+        ],
+        "replacesOld": "mixer_grinder"
+      }
+    },
+    {
+      "id": "05-mixer-philips",
+      "lang": "en-IN",
+      "image_query": [
+        "blender kitchen appliance",
+        "food processor"
+      ],
+      "say": "This is a Philips mixer grinder from my office colleague Neha. It's still sealed in the box.",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "mixer_grinder",
+        "giver": "Neha",
+        "condition": "sealed",
+        "actions": [
+          "regift",
+          "sell"
+        ]
+      }
+    },
+    {
+      "id": "06-dinner-laopala",
+      "lang": "hi-IN",
+      "image_query": [
+        "dinner set plates bowls",
+        "crockery dinner set"
+      ],
+      "say": "La Opala का पैंतीस pieces वाला dinner set, नानी ने दिया।",
+      "said": [
+        "brand",
+        "pieces",
+        "giver"
+      ],
+      "answers": {
+        "condition": "हाँ, sealed है।"
+      },
+      "expect": {
+        "itemType": "dinner_set",
+        "giver": "Nani",
+        "condition": "sealed",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "07-dinner-cello",
+      "lang": "hi-IN",
+      "image_query": [
+        "melamine dinner set",
+        "plates set"
+      ],
+      "say": "Cello का अठारह pieces का dinner set, दोस्त कुणाल ने दिया। Sealed है।",
+      "said": [
+        "brand",
+        "pieces",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "dinner_set",
+        "giver": "Kunal",
+        "condition": "sealed",
+        "actions": [
+          "regift",
+          "donate"
+        ]
+      }
+    },
+    {
+      "id": "08-casserole",
+      "lang": "hi-IN",
+      "image_query": [
+        "casserole hot pot",
+        "insulated casserole"
+      ],
+      "say": "Milton का casserole set, तीन pieces, मौसी ने दिया।",
+      "said": [
+        "brand",
+        "pieces",
+        "giver"
+      ],
+      "answers": {
+        "condition": "खुला है, पर नया है।"
+      },
+      "expect": {
+        "itemType": "casserole_set",
+        "giver": "Mausi",
+        "condition": "new",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "09-wall-clock",
+      "lang": "hi-IN",
+      "noise": true,
+      "image_query": [
+        "wall clock",
+        "round wall clock"
+      ],
+      "say": "Ajanta की wall clock, पड़ोस वाली गुप्ता aunty ने दी। Pack है।",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "wall_clock",
+        "giver": "Gupta aunty",
+        "condition": "sealed",
+        "actions": [
+          "keep",
+          "regift"
+        ]
+      }
+    },
+    {
+      "id": "10-saree-red",
+      "lang": "hi-IN",
+      "image_query": [
+        "red silk saree",
+        "banarasi saree red"
+      ],
+      "say": "लाल रंग की silk की साड़ी, मामी ने दी। बिलकुल नई है।",
+      "said": [
+        "colour",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "saree",
+        "giver": "Mami",
+        "condition": "new",
+        "actions": [
+          "regift"
+        ]
+      }
+    },
+    {
+      "id": "11-bedsheet",
+      "lang": "hi-IN",
+      "image_query": [
+        "bedsheet double bed",
+        "bed sheet pillow covers"
+      ],
+      "say": "Bombay Dyeing की double bedsheet, ताऊजी ने दी। Pack है।",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "bedsheet",
+        "giver": "Tauji",
+        "condition": "sealed",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "12-kettle",
+      "lang": "en-IN",
+      "image_query": [
+        "electric kettle",
+        "stainless steel electric kettle"
+      ],
+      "say": "An electric kettle from Pigeon, given by my colleague Amit. The box is opened but it is unused.",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "electric_kettle",
+        "giver": "Amit",
+        "condition": "new",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "13-microwave",
+      "lang": "hi-IN",
+      "image_query": [
+        "microwave oven",
+        "microwave oven kitchen"
+      ],
+      "say": "LG का microwave, जीजू ने दिया, sealed।",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "microwave",
+        "giver": "Jiju",
+        "condition": "sealed",
+        "actions": [
+          "keep"
+        ],
+        "reasonCode": "needed"
+      }
+    },
+    {
+      "id": "14-silver-coin",
+      "lang": "hi-IN",
+      "image_query": [
+        "silver coin lakshmi",
+        "silver coin india"
+      ],
+      "say": "चाँदी का सिक्का, दादी ने दिया।",
+      "said": [
+        "giver"
+      ],
+      "expect": {
+        "itemType": "silver_coin",
+        "giver": "Dadi",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "15-sweets",
+      "lang": "hi-IN",
+      "no_photo": true,
+      "say": "काजू कतली का एक डिब्बा, वर्मा जी ने दिया।",
+      "said": [
+        "giver"
+      ],
+      "expect": {
+        "itemType": "sweets_box",
+        "giver": "Verma ji",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "16-speaker",
+      "lang": "en-IN",
+      "image_query": [
+        "JBL portable speaker",
+        "bluetooth speaker",
+        "portable loudspeaker"
+      ],
+      "say": "A JBL bluetooth speaker from my friend Kabir. Still sealed.",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "bluetooth_speaker",
+        "giver": "Kabir",
+        "condition": "sealed",
+        "actions": [
+          "keep",
+          "sell"
+        ]
+      }
+    },
+    {
+      "id": "17-iron",
+      "lang": "hi-IN",
+      "noise": true,
+      "image_query": [
+        "clothes iron",
+        "steam iron",
+        "flat iron appliance",
+        "electric iron"
+      ],
+      "say": "Philips की steam iron, भैया ने दी, sealed।",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "iron",
+        "giver": "Bhaiya",
+        "condition": "sealed",
+        "actions": [
+          "keep"
+        ]
+      }
+    },
+    {
+      "id": "18-glass-set",
+      "lang": "hi-IN",
+      "image_query": [
+        "drinking glasses set",
+        "glass tumblers"
+      ],
+      "say": "यह glass का set मिला है, छह glass हैं।",
+      "said": [
+        "pieces"
+      ],
+      "answers": {
+        "giver": "Office के मेहता जी ने दिया।",
+        "condition": "Sealed है।"
+      },
+      "expect": {
+        "itemType": "glass_set",
+        "giver": "Mehta ji",
+        "actions": [
+          "keep",
+          "regift"
+        ]
+      }
+    },
+    {
+      "id": "19-table-lamp",
+      "lang": "hi-IN",
+      "no_voice": true,
+      "typed_giver": "Kavya",
+      "image_query": [
+        "table lamp",
+        "desk lamp",
+        "bedside lamp"
+      ],
+      "expect": {
+        "itemType": "table_lamp",
+        "giver": "Kavya",
+        "actions": [
+          "keep",
+          "regift"
+        ]
+      }
+    },
+    {
+      "id": "20-dyson",
+      "lang": "hi-IN",
+      "image_query": [
+        "hair dryer",
+        "hairdryer",
+        "blow dryer",
+        "hair drier"
+      ],
+      "say": "अरे, Dyson का hair dryer! दोस्त विक्रम ने दिया, sealed है।",
+      "said": [
+        "brand",
+        "giver",
+        "condition"
+      ],
+      "expect": {
+        "itemType": "hair_dryer",
+        "giver": "Vikram",
+        "condition": "sealed",
+        "actions": [
+          "sell",
+          "keep"
+        ]
+      }
+    }
+  ],
+  "event": {
+    "title": "Rohan ki shaadi",
+    "daysFromNow": 12,
+    "hostName": "Rohan",
+    "answers": {
+      "closeness": "friend",
+      "hostSize": "1-2",
+      "budgetMax": 4000
+    },
+    "attending": [
+      "Bua ji"
+    ],
+    "expect": {
+      "notFrom": [
+        "Bua ji",
+        "Rohan"
+      ]
+    }
+  },
+  "questions_for_didi": [
+    {
+      "lang": "hi-IN",
+      "say": "मेरे pile में कितने cooker हैं, और कौन सा रख रहे हैं?",
+      "expect_words": [
+        "cooker",
+        "कुकर"
+      ]
+    },
+    {
+      "lang": "hi-IN",
+      "say": "रोहन की शादी में क्या दूँ?",
+      "expect_words": [
+        "rohan",
+        "रोहन"
+      ]
+    },
+    {
+      "lang": "hi-IN",
+      "say": "पुराना mixer कहाँ दान करूँ? Pune में।",
+      "expect_words": [
+        "goonj",
+        "गूंज",
+        "share at door",
+        "शेयर"
+      ]
+    },
+    {
+      "lang": "en-IN",
+      "say": "What should I sell first, and for how much?",
+      "expect_words": [
+        "dyson",
+        "डायसन",
+        "sell",
+        "₹",
+        "बेच",
+        "olx"
+      ]
+    }
+  ]
+}

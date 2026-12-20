@@ -36,7 +36,7 @@ def test_cookers_for_joint_family_keep_5l_and_3l():
     d = rules.decide_all(gifts, profile={"householdSize": 5})
     kept = sorted(k for k, v in d.items() if v["action"] == "keep")
     assert len(kept) == 2 and "c3" in kept
-    assert any("per litre" in n for n in d["c3"]["notes"])
+    assert any("Har litre" in n for n in d["c3"]["notes"])
 
 
 def test_close_family_gift_is_never_sold():
@@ -107,3 +107,85 @@ def test_rupees_format():
 def test_mixed_space_counts_as_some():
     rooms = [{"analysis": {"area": "kitchen", "storage": [{"spot": "a", "free": "plenty"}, {"spot": "b", "free": "none"}]}}]
     assert rules.area_space(rooms) == {"kitchen": "some"}
+
+
+def test_better_dinner_set_takes_the_keep_spot():
+    cheap = gift("cello", name="Cello dinner set", itemType="dinner_set", category="dinnerware", pieces=24, priceMin=2000, priceMax=3000)
+    good = gift("borosil", name="Borosil dinner set", itemType="dinner_set", category="dinnerware", pieces=36, priceMin=5000, priceMax=7000)
+    d = rules.decide_all([cheap, good])
+    assert d["borosil"]["action"] == "keep" and d["cello"]["action"] != "keep"
+    assert "Borosil dinner set rakh rahe hain" in d["cello"]["reasons"][-2]["text"] or any(
+        "Borosil" in r["text"] for r in d["cello"]["reasons"])
+
+
+def test_new_gift_replaces_old_thing_at_home():
+    rooms = [{"name": "Kitchen", "analysis": {"area": "kitchen", "itemsSeen": [
+        {"itemType": "mixer_grinder", "name": "Purana mixer", "category": "kitchen_appliance", "count": 1, "condition": "old"}]}}]
+    g = gift("mx", name="Bajaj mixer", itemType="mixer_grinder", category="kitchen_appliance", priceMin=3000, priceMax=4500)
+    res = rules.plan([g], rooms=rooms)
+    assert res["decisions"]["mx"]["action"] == "keep"
+    assert res["decisions"]["mx"]["reasons"][0]["code"] == "upgrade"
+    assert res["home"] and res["home"][0]["action"] == "sell" and res["home"][0]["giftId"] == "mx"
+
+
+def test_good_thing_at_home_makes_gift_extra():
+    rooms = [{"name": "Kitchen", "analysis": {"area": "kitchen", "itemsSeen": [
+        {"itemType": "mixer_grinder", "name": "Mixer", "category": "kitchen_appliance", "count": 1, "condition": "good"}]}}]
+    g = gift("mx", itemType="mixer_grinder", category="kitchen_appliance", priceMin=3000, priceMax=4500)
+    res = rules.plan([g], rooms=rooms)
+    assert res["decisions"]["mx"]["action"] != "keep" and not res["home"]
+    assert "pehle se 1" in res["decisions"]["mx"]["reasons"][0]["text"]
+
+
+def test_quantity_counts_towards_need():
+    a = gift("a", itemType="towel_set", category="home_linen", quantity=3, priceMin=500, priceMax=900)
+    b = gift("b", itemType="towel_set", category="home_linen", quantity=2, priceMin=500, priceMax=900)
+    d = rules.decide_all([a, b])  # need 3 towel sets: the 3-pack covers it
+    assert sorted(v["action"] for v in d.values()) == ["keep", "regift"]
+
+
+def test_guess_relation():
+    assert rules.guess_relation("Bua ji") == ("bua", "family")
+    assert rules.guess_relation("Nani") == ("nani", "close")
+    assert rules.guess_relation("Office boss Mehta") == ("office", "colleague")
+    assert rules.guess_relation("Rohan") == ("", "")
+
+
+def test_essentials_kept_even_without_space():
+    from app import rules as r
+    rooms = [{"name": "Kitchen", "answers": {"space": "none"}, "analysis": {"area": "kitchen", "itemsSeen": []}}]
+    kettle = gift("k", itemType="electric_kettle", category="kitchen_appliance", priceMin=1200, priceMax=2000)
+    clock = gift("c", itemType="showpiece", category="kitchen_appliance", priceMin=500, priceMax=900)
+    d = r.decide_all([kettle, clock], rooms=rooms)
+    assert d["k"]["action"] == "keep" and d["c"]["action"] != "keep"
+
+
+def test_category_never_used_as_item_type():
+    from app.ai import clean_item, match_person
+    assert clean_item({"itemType": "cookware", "name": "Prestige pressure cooker 5 L"})["itemType"] == "pressure_cooker"
+    assert clean_item({"itemType": "dinnerware", "name": "set of 6 whiskey glasses"})["itemType"] == "glass_set"
+    people = [{"id": "r", "name": "Rohan"}, {"id": "b", "name": "Bua ji"}]
+    assert match_person("Kunal", people) == "" and match_person("बुआ जी", people) == "b"
+
+
+def test_room_description_counts():
+    from app.ai import merge_said_items
+    a = merge_said_items({"itemsSeen": [{"itemType": "pressure_cooker", "name": "Cooker", "count": 1, "condition": "good"}]},
+                         "एक पुराना तीन litre का cooker है जो घिस गया है, और एक पुराना mixer है। ऊपर की shelf खाली है।")
+    assert a["itemsSeen"][0]["condition"] == "worn"
+    assert any(i["itemType"] == "mixer_grinder" for i in a["itemsSeen"]) and a["spaceSaid"] == "some"
+
+
+def test_only_useful_questions():
+    from app.services import useful_question
+    assert not useful_question({"field": "capacityLitres"}, {"itemType": "mixer_grinder"})
+    assert useful_question({"field": "capacityLitres"}, {"itemType": "pressure_cooker"})
+    assert not useful_question({"field": "capacityLitres"}, {"itemType": "electric_kettle"})
+    assert useful_question({"field": "pieces"}, {"itemType": "dinner_set"})
+
+
+def test_sealed_luxury_gift_suggested_for_sale():
+    dyson = gift("d", name="Dyson hair dryer", itemType="hair_dryer", category="personal_care", brand="Dyson",
+                 priceMin=28000, priceMax=40000, condition="sealed")
+    d = rules.decide_all([dyson])
+    assert d["d"]["action"] == "sell" and d["d"]["summary"].startswith("Arey, Dyson")

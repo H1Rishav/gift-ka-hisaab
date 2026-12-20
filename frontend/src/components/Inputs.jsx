@@ -1,7 +1,7 @@
 import { Children, isValidElement, useEffect, useRef, useState } from "react";
 import Icon from "../art/NavIcons.jsx";
 import { post } from "../lib/api.js";
-import { canRecord, getLang, Recorder, setLang, uploadBlob } from "../lib/media.js";
+import { blobToBase64, canRecord, getLang, Recorder, setLang } from "../lib/media.js";
 
 // Tap to talk, tap again to stop. Works with touch, mouse and keyboard.
 // Hindi / English switch is shared by every mic in the app.
@@ -26,24 +26,19 @@ export function LangSwitch() {
   );
 }
 
-// Speech-to-text engine.
-//  "browser": the browser's own speech recognition (Chrome, Edge, Safari on iPad/iPhone). Instant, live captions.
-//  "aws":     record -> S3 -> Amazon Transcribe. Used when the browser has no speech recognition.
-// Free-plan AWS accounts block Transcribe, so "auto" prefers the browser engine.
+// Speech to text.
+//  Main engine: record a short WAV clip and send it to the API, which runs Voxtral on Amazon Bedrock
+//  (Hindi, Hinglish, Indian English).
+//  On laptops the browser's own recogniser also runs at the same time, only to show live captions
+//  while you speak (and as a backup if the AWS call fails). It is skipped on iPad/iPhone, where two
+//  things cannot share the microphone reliably.
 const SR = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
-const STT = (import.meta.env && import.meta.env.VITE_STT) || "auto";
-function engine() {
-  if (STT === "aws") return canRecord() ? "aws" : null;
-  if (SR) return "browser";
-  return STT === "browser" ? null : canRecord() ? "aws" : null;
-}
-const SR_ERRORS = {
+const IOS = typeof navigator !== "undefined" && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const ERR = {
   "not-allowed": "Mic ki permission do (address bar ke paas mic icon), phir try karo.",
-  "service-not-allowed": "Is browser mein voice band hai. Chrome, Edge ya Safari use karo.",
   "no-speech": "Kuch sunai nahi diya. Mic ke paas bolo aur phir try karo.",
   "audio-capture": "Mic nahi mila. Mic connect karke try karo.",
-  network: "Voice ke liye internet chahiye. Connection check karo.",
-  "language-not-supported": "Yeh language is browser mein nahi chalti. English try karo.",
+  network: "Internet check karo.",
 };
 
 export function MicButton({ onText, label = "Bol ke batao", big = false, compact = false, disabled = false, showLang = true }) {
@@ -54,14 +49,12 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, compact
   const [live, setLive] = useState("");
   const rec = useRef(null);
   const sr = useRef(null);
-  const finalText = useRef("");
-  const interim = useRef("");
-  const srError = useRef("");
-  const stopped = useRef(false);
+  const caption = useRef({ final: "", interim: "", error: "" });
   const timer = useRef(null);
   const raf = useRef(0);
   const btn = useRef(null);
-  const kind = engine();
+  const canAws = canRecord();
+  const canBrowser = !!SR;
 
   useEffect(
     () => () => {
@@ -82,117 +75,111 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, compact
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secs, state]);
 
-  if (!kind) return <p className="hint">Is browser mein voice nahi chalegi. Chrome, Edge ya Safari use karo, ya likh ke batao.</p>;
+  if (!canAws && !canBrowser) return <p className="hint">Is browser mein mic nahi chalega. Chrome, Edge ya Safari use karo, ya likh ke batao.</p>;
 
-  const beginTimer = () => {
-    setSecs(0);
-    clearInterval(timer.current);
-    timer.current = setInterval(() => setSecs((x) => x + 1), 1000);
+  const captionText = () => `${caption.current.final} ${caption.current.interim}`.replace(/\s+/g, " ").trim();
+
+  const startCaptions = () => {
+    if (!canBrowser || (canAws && IOS)) return;
+    try {
+      const r = new SR();
+      r.lang = getLang();
+      r.interimResults = true;
+      r.continuous = true;
+      caption.current = { final: "", interim: "", error: "" };
+      r.onresult = (e) => {
+        let now = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          if (res.isFinal) caption.current.final += ` ${res[0].transcript}`;
+          else now += res[0].transcript;
+        }
+        caption.current.interim = now;
+        setLive(captionText());
+      };
+      r.onerror = (e) => (caption.current.error = e.error);
+      r.onend = () => {
+        if (!canAws) finishBrowserOnly();
+      };
+      sr.current = r;
+      r.start();
+    } catch {
+      sr.current = null;
+    }
   };
 
-  // ---------------- browser speech recognition
-  const finishBrowser = () => {
-    clearInterval(timer.current);
-    const text = `${finalText.current} ${interim.current}`.replace(/\s+/g, " ").trim();
-    sr.current = null;
-    setState("idle");
-    setLive("");
-    if (text) onText(text, getLang());
-    else setError(SR_ERRORS[srError.current] || "Kuch sunai nahi diya. Mic dabao, bolo, phir dabao.");
+  const stopCaptions = () => {
+    try {
+      sr.current?.stop();
+    } catch {
+      /* ignore */
+    }
   };
 
-  const startBrowser = () => {
-    const r = new SR();
-    r.lang = getLang();
-    r.interimResults = true;
-    r.continuous = true;
-    r.maxAlternatives = 1;
-    finalText.current = "";
-    interim.current = "";
-    srError.current = "";
-    stopped.current = false;
-    r.onresult = (e) => {
-      let now = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        if (res.isFinal) finalText.current += ` ${res[0].transcript}`;
-        else now += res[0].transcript;
-      }
-      interim.current = now;
-      setLive(`${finalText.current} ${now}`.trim());
-    };
-    r.onerror = (e) => {
-      srError.current = e.error;
-    };
-    r.onend = finishBrowser;
-    sr.current = r;
-    r.start();
-    setState("recording");
-    beginTimer();
-  };
-
-  // ---------------- record + Amazon Transcribe
   const meter = () => {
     if (rec.current && btn.current) btn.current.style.setProperty("--lvl", rec.current.level().toFixed(3));
     raf.current = requestAnimationFrame(meter);
   };
 
-  const startAws = async () => {
-    rec.current = new Recorder();
-    await rec.current.start();
-    setState("recording");
-    beginTimer();
-    raf.current = requestAnimationFrame(meter);
-  };
-
-  const stopAws = async () => {
-    cancelAnimationFrame(raf.current);
-    btn.current?.style.setProperty("--lvl", "0");
-    if (!rec.current) return;
-    const long = rec.current.seconds();
-    setState("working");
-    try {
-      const wav = await rec.current.stop();
-      rec.current = null;
-      if (long < 0.8) throw new Error("Bahut jaldi ruk gaye. Mic dabao, poora bolo, phir dabao.");
-      const key = await uploadBlob(wav, "audio", "audio/wav");
-      const res = await post("/api/voice/transcribe", { key, lang: getLang() });
-      if (!res.text) throw new Error("Kuch sunai nahi diya. Mic ke paas bolo aur phir try karo.");
-      if (res.mock) setNote("Demo voice (AWS connect karne par asli awaaz samjhegi)");
-      onText(res.text, res.language);
-    } catch (e) {
-      setError(e.message || "Awaaz samajh nahi aayi");
-    }
+  const finishBrowserOnly = () => {
+    clearInterval(timer.current);
+    const text = captionText();
+    sr.current = null;
     setState("idle");
+    setLive("");
+    if (text) onText(text, getLang());
+    else setError(ERR[caption.current.error] || ERR["no-speech"]);
   };
 
   const start = async () => {
     setError("");
     setNote("");
     setLive("");
+    caption.current = { final: "", interim: "", error: "" };
     try {
-      if (kind === "browser") startBrowser();
-      else await startAws();
+      if (canAws) {
+        rec.current = new Recorder();
+        await rec.current.start();
+        raf.current = requestAnimationFrame(meter);
+      }
+      startCaptions();
+      setState("recording");
+      setSecs(0);
+      clearInterval(timer.current);
+      timer.current = setInterval(() => setSecs((x) => x + 1), 1000);
     } catch {
-      setError(SR_ERRORS["not-allowed"]);
+      setError(ERR["not-allowed"]);
       setState("idle");
     }
   };
 
-  const stop = () => {
+  const stop = async () => {
     clearInterval(timer.current);
-    if (kind === "browser") {
-      if (stopped.current) return;
-      stopped.current = true;
-      setState("working");
-      try {
-        sr.current?.stop();
-      } catch {
-        finishBrowser();
+    cancelAnimationFrame(raf.current);
+    btn.current?.style.setProperty("--lvl", "0");
+    setState("working");
+    stopCaptions();
+    if (!canAws) return; // browser-only: onend finishes
+    const long = rec.current?.seconds() || 0;
+    try {
+      const wav = await rec.current.stop();
+      rec.current = null;
+      if (long < 0.8) throw new Error("Bahut jaldi ruk gaye. Mic dabao, poora bolo, phir dabao.");
+      const res = await post("/api/voice/transcribe", { audio: await blobToBase64(wav), format: "wav", lang: getLang() });
+      if (!res.text) throw new Error(ERR["no-speech"]);
+      if (res.mock) setNote("Demo voice. AWS se connect karne par Voxtral asli awaaz samjhega.");
+      onText(res.text, res.language);
+    } catch (e) {
+      const backup = captionText();
+      if (backup) {
+        setNote("AWS voice nahi chali, browser ne jo suna woh use kiya.");
+        onText(backup, getLang());
+      } else {
+        setError(e.message || "Awaaz samajh nahi aayi");
       }
-    } else {
-      stopAws();
     }
+    setLive("");
+    setState("idle");
   };
 
   const busy = state === "working";

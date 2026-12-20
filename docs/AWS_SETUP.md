@@ -13,7 +13,7 @@ Time needed: about 60–90 minutes the first time.
 | GitHub repo | Amplify Hosting | You connect them in the Amplify console; every push redeploys the website |
 | Website | Lambda API | `VITE_API_URL` = the `ApiUrl` output of `sam deploy` |
 | Website | Cognito login | `VITE_COGNITO_CLIENT_ID` = the `UserPoolClientId` output |
-| Lambda | Bedrock, Transcribe, Polly, Location, DynamoDB, S3 | Automatic: the SAM template gives the Lambda role these permissions |
+| Lambda | Bedrock (Nova 2 Lite, Voxtral), Polly, Location, DynamoDB, S3 | Automatic: the SAM template gives the Lambda role these permissions |
 
 ## 0. Tools on your laptop (WSL / Ubuntu)
 
@@ -135,7 +135,7 @@ npm run dev
 Open http://localhost:5173 → **Naya account** → your real email → enter the 6-digit code from the email (check spam). Then test:
 
 - **Add gift** with a real photo: Nova 2 Lite fills in the card (3–8 seconds).
-- **Mic**: say "Yeh cooker Bua ji ne diya". Transcribe takes about 5–15 seconds.
+- **Mic**: say "Yeh Prestige ka 5 litre cooker hai, Bua ji ne diya". Voxtral on Bedrock turns it into text in a few seconds. (Amazon Transcribe is blocked on free-plan accounts, so the app doesn't use it.)
 - **Ghar → Room scan** with a kitchen photo and a description.
 - **Hisaab Didi**: "Meri pile sort karo". The reply should be spoken in the Kajal voice.
 - **A gift marked Daan**: shows Goonj / Share At Door Step plus map results with drive times.
@@ -185,6 +185,19 @@ Spend 15–20 seconds on:
 
 ## What it costs
 
-All on-demand, paid from free credits: Nova 2 Lite (fractions of a cent per photo), Transcribe and Polly (cents for the whole hackathon), Location (fractions of a cent per search), and Lambda, DynamoDB, S3 and Amplify, which are near zero at this scale. Nothing runs or bills by the hour.
+All on-demand, paid from free credits: Nova 2 Lite (fractions of a cent per photo), Voxtral (fractions of a cent per voice note), Polly (cents for the whole hackathon), Location (fractions of a cent per search), and Lambda, DynamoDB, S3 and Amplify, which are near zero at this scale. Nothing runs or bills by the hour.
 
 After judging, `sam delete` removes the whole backend, and Amplify → App settings → Delete app removes the website.
+
+## Test the live app with 20 gifts
+
+From the project folder, with the AWS CLI logged in:
+
+```bash
+python3 tools/test_kit/run.py
+```
+
+It makes a test login, downloads 20 gift photos and 2 room photos (Wikimedia Commons), makes Hindi and English
+voice notes with Polly, and runs every feature. Open `tools/test_kit/out/report.html` in a browser.
+The last line prints the test login, so you can sign in and see the sorted pile (handy for the demo video).
+Replace any photo you don't like with your own, same file name, and run again.

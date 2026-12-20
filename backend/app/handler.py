@@ -126,6 +126,11 @@ def donate(req):
     return services.donate_options(req["uid"], category=(req["query"].get("category") or ["other"])[0])
 
 
+@route("POST", "/api/home-items/{hid}/done")
+def home_item_done(req, hid):
+    return services.home_item_done(req["uid"], hid, req["body"].get("done", True))
+
+
 @route("POST", "/api/sort")
 def sort(req):
     return services.sort_pile(req["uid"])
@@ -217,7 +222,8 @@ def event_delete(req, eid):
 
 @route("POST", "/api/voice/transcribe")
 def transcribe(req):
-    return services.transcribe(req["uid"], req["body"].get("key", ""), req["body"].get("lang", "hi-IN"))
+    b = req["body"]
+    return services.transcribe(req["uid"], b.get("key"), b.get("lang", "hi-IN"), b.get("audio"), b.get("format", "wav"))
 
 
 @route("POST", "/api/voice/speak")

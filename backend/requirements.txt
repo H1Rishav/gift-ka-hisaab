@@ -3,5 +3,3 @@
 # clients and Nova 2 models are available.
 boto3>=1.40
 strands-agents>=1.0
-# Fast Hindi/English speech-to-text (Transcribe streaming); batch is the fallback.
-amazon-transcribe>=0.6.2

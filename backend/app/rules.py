@@ -28,13 +28,45 @@ ALIASES = {
 }
 
 ACTIVE = {"unsorted", "keep", "regift", "sell", "donate"}
+# Everyday things a home needs one of, whatever the shelf space.
+ESSENTIAL = {"pressure_cooker", "mixer_grinder", "iron", "electric_kettle", "bedsheet", "towel_set", "tiffin", "water_bottle_set", "microwave"}
 DURABLE = {"kitchen_appliance", "cookware", "dinnerware", "home_linen", "decor", "electronics"}
 AREA_LABEL = {"kitchen": "Kitchen", "wardrobe": "Almirah", "living": "Living room", "store": "Store room", "bathroom": "Bathroom"}
 
 
+ALIASES.update({
+    "steam_iron": "iron", "dry_iron": "iron", "clothes_iron": "iron", "silk_saree": "saree", "banarasi_saree": "saree",
+    "speaker": "bluetooth_speaker", "portable_speaker": "bluetooth_speaker", "wireless_speaker": "bluetooth_speaker",
+    "microwave_oven": "microwave", "tumbler_set": "glass_set", "glasses": "glass_set", "water_bottles": "water_bottle_set",
+    "bottle_set": "water_bottle_set", "lunch_box": "tiffin", "mithai": "sweets_box", "mithai_box": "sweets_box",
+    "sweets": "sweets_box", "dry_fruit_box": "dry_fruits", "dryfruits": "dry_fruits", "bed_cover": "bedsheet",
+    "double_bedsheet": "bedsheet", "casserole": "casserole_set", "hot_case": "casserole_set", "dinnerware_set": "dinner_set",
+    "crockery_set": "dinner_set", "silver_coins": "silver_coin", "photo_frames": "photo_frame", "lamp_shade": "table_lamp",
+})
+
+
+def _known_types():
+    return set(catalog.PRICE_GUIDE) | set(catalog.NEED_COUNT) | set(ALIASES.values())
+
+
 def norm_type(value):
+    """One name per kind of thing, so duplicates are found: 'prestige_pressure_cooker_5l' -> 'pressure_cooker'."""
     t = re.sub(r"[^a-z0-9]+", "_", (value or "").lower()).strip("_")
-    return ALIASES.get(t, t) or "item"
+    if not t:
+        return "item"
+    if t in ALIASES:
+        return ALIASES[t]
+    known = _known_types()
+    if t in known:
+        return t
+    padded = f"_{t}_"
+    hits = [k for k in known if f"_{k}_" in padded]
+    if hits:
+        return max(hits, key=len)
+    hits = [a for a in ALIASES if f"_{a}_" in padded]
+    if hits:
+        return ALIASES[max(hits, key=len)]
+    return t
 
 
 def rupees(n):
@@ -62,10 +94,21 @@ def price_mid(gift):
     return (guide[0] + guide[1]) / 2 if guide else 1000.0
 
 
+CLOTHES = {"saree", "kurti", "shirt", "dupatta", "lehenga", "suit", "sherwani", "kurta", "salwar_suit", "shawl", "stole"}
+COLOURS = {"laal": "red", "lal": "red", "maroon": "red", "neela": "blue", "neeli": "blue", "navy": "blue", "hara": "green",
+           "hari": "green", "peela": "yellow", "peeli": "yellow", "gulabi": "pink", "safed": "white", "kaala": "black", "kaali": "black"}
+
+
+def _colour(value):
+    c = (value or "").strip().lower().split()
+    c = c[-1] if c else ""
+    return COLOURS.get(c, c)
+
+
 def group_key(gift):
     t = norm_type(gift.get("itemType") or gift.get("name"))
-    if gift.get("category") == "clothing" and gift.get("colour"):
-        return f"{t}:{gift['colour'].strip().lower()}"
+    if (gift.get("category") == "clothing" or t in CLOTHES) and gift.get("colour"):
+        return f"{t}:{_colour(gift['colour'])}"
     return t
 
 
@@ -76,18 +119,55 @@ def household_size(profile):
         return 2
 
 
-def owned_counts(rooms):
-    counts = {}
+RELATIONS = {
+    "bua": "bua", "buaji": "bua", "mausi": "mausi", "masi": "mausi", "chacha": "chacha", "chachi": "chachi",
+    "mama": "mama", "mami": "mami", "tau": "tauji", "tauji": "tauji", "tai": "taiji", "nana": "nana", "nani": "nani",
+    "dada": "dada", "dadi": "dadi", "bhaiya": "bhai", "bhai": "bhai", "didi": "behen", "jiju": "jija", "jija": "jija",
+    "bhabhi": "bhabhi", "fufa": "fufa", "mausa": "mausa", "sasur": "sasur", "saas": "saas", "uncle": "uncle", "aunty": "aunty",
+    "boss": "office", "sir": "office", "madam": "office", "colleague": "office", "dost": "dost", "friend": "dost",
+}
+CLOSE_RELATIONS = {"nana", "nani", "dada", "dadi", "bhai", "behen", "sasur", "saas"}
+
+
+def guess_relation(name):
+    """'Bua ji' -> ('bua', 'family'); 'Sharma uncle' -> ('uncle', 'family'); 'Office boss' -> ('office', 'office')."""
+    words = [w for w in re.split(r"[^a-z]+", (name or "").lower()) if w]
+    for w in words:
+        if w in RELATIONS:
+            rel = RELATIONS[w]
+            closeness = "colleague" if rel == "office" else "friend" if rel == "dost" else "close" if rel in CLOSE_RELATIONS else "family"
+            return rel, closeness
+    return "", ""
+
+
+WORN = {"old", "worn", "broken"}
+
+
+def _owned_key(item):
+    return group_key(item)
+
+
+def owned_items(rooms):
+    """Things the room scans found at home: {key: [{name, count, condition, room}]}."""
+    groups = {}
     for room in rooms or []:
         for item in (room.get("analysis") or {}).get("itemsSeen", []) or []:
-            t = norm_type(item.get("itemType") or item.get("name"))
-            key = f"{t}:{item['colour'].strip().lower()}" if item.get("colour") and item.get("category") == "clothing" else t
             try:
-                n = int(item.get("count") or 1)
+                n = max(0, int(item.get("count") or 1))
             except (TypeError, ValueError):
                 n = 1
-            counts[key] = counts.get(key, 0) + max(0, n)
-    return counts
+            groups.setdefault(_owned_key(item), []).append({
+                "name": item.get("name") or norm_type(item.get("itemType")).replace("_", " "),
+                "count": n,
+                "condition": (item.get("condition") or "good").lower(),
+                "room": room.get("name") or "",
+                "category": item.get("category") or "other",
+            })
+    return groups
+
+
+def owned_counts(rooms):
+    return {k: sum(i["count"] for i in v) for k, v in owned_items(rooms).items()}
 
 
 def area_space(rooms):
@@ -128,31 +208,34 @@ def _r(code, text):
     return {"code": code, "text": text}
 
 
+PER_PIECE = {"dinnerware", "cookware"}
+
+
 def value_notes(items):
-    """Compare comparable items by rupees per litre or per piece."""
+    """Rupees per litre (cookers) or per piece (dinner and glass sets): the price tag alone misleads."""
     notes = []
     with_cap = [g for g in items if g.get("capacityLitres")]
     if len(with_cap) >= 2:
         rated = sorted(((price_mid(g) / float(g["capacityLitres"]), g) for g in with_cap), key=lambda x: x[0])
-        best, worst = rated[0], rated[-1]
-        if best[1] is not worst[1]:
-            notes.append(
-                f"{best[1].get('name')} ({float(best[1]['capacityLitres']):g} L) ~₹{rupees(best[0])} per litre vs "
-                f"{worst[1].get('name')} ({float(worst[1]['capacityLitres']):g} L) ~₹{rupees(worst[0])} per litre. Mehenga matlab behtar nahi!"
-            )
-    with_pieces = [g for g in items if g.get("pieces") and int(g["pieces"]) > 1]
+        if rated[0][1] is not rated[-1][1]:
+            notes.append("Har litre ka daam: " + ", ".join(f"{g.get('name')} ~₹{rupees(v)}" for v, g in rated)
+                         + ". Mehenga matlab behtar nahi!")
+    with_pieces = [g for g in items if g.get("pieces") and int(g["pieces"]) > 1 and g.get("category") in PER_PIECE
+                   and not g.get("capacityLitres")]
     if len(with_pieces) >= 2:
         rated = sorted(((price_mid(g) / int(g["pieces"]), g) for g in with_pieces), key=lambda x: x[0])
-        best, worst = rated[0], rated[-1]
-        if best[1] is not worst[1]:
-            notes.append(
-                f"{best[1].get('name')} gives {best[1]['pieces']} pieces at ~₹{rupees(best[0])} each vs "
-                f"~₹{rupees(worst[0])} each for {worst[1].get('name')}."
-            )
+        if rated[0][1] is not rated[-1][1]:
+            notes.append("Har piece ka daam: " + ", ".join(f"{g.get('name')} ~₹{rupees(v)}" for v, g in rated) + ".")
     return notes
 
 
+def _typical_price(gift):
+    guide = catalog.PRICE_GUIDE.get(norm_type(gift.get("itemType")))
+    return (guide[0] + guide[1]) / 2 if guide else 1500.0
+
+
 def _keep_score(gift, profile, people_by_id):
+    """How much worth keeping a gift is, compared with others of the same kind."""
     score = 0.0
     needs = {norm_type(n) for n in (profile or {}).get("needs", [])}
     if norm_type(gift.get("itemType")) in needs:
@@ -161,13 +244,42 @@ def _keep_score(gift, profile, people_by_id):
         score += 1
     if _giver(gift, people_by_id).get("closeness") == "close":
         score += 2
-    # Value for money, not price: a cheaper item that gives more litres or pieces wins.
     cap, pieces = gift.get("capacityLitres"), gift.get("pieces")
     if cap:
+        # Cookers and the like: value per litre, not price (a cheaper 5 L can beat a pricier one).
         score += min(3.0, 1000.0 / max(1.0, price_mid(gift) / float(cap)))
     elif pieces and int(pieces) > 1:
-        score += min(2.0, 200.0 / max(1.0, price_mid(gift) / int(pieces)))
+        # Sets: more pieces is more useful, and a better-quality set beats a cheap one.
+        score += min(1.5, int(pieces) / 24.0) + min(1.5, price_mid(gift) / _typical_price(gift))
+    else:
+        score += min(2.0, price_mid(gift) / _typical_price(gift))
+    if (gift.get("brand") or "").strip().lower() in catalog.PREMIUM_BRANDS:
+        score += 0.5
     return score
+
+
+def _why_better(win, lose, profile, people_by_id, for_winner=False):
+    """Short reason why `win` is kept instead of `lose`, said on the loser's card or (for_winner) the winner's."""
+    a, b, b_has = ("yeh", "doosra", "doosre mein") if for_winner else ("woh", "yeh", "isme")
+    needs = {norm_type(n) for n in (profile or {}).get("needs", [])}
+    giver = _giver(win, people_by_id)
+    if giver.get("closeness") == "close" and _giver(lose, people_by_id).get("closeness") != "close":
+        return f"{a} {giver.get('name')} ka diya hai, rakhna banta hai"
+    cap_w, cap_l = win.get("capacityLitres"), lose.get("capacityLitres")
+    if cap_w and cap_l:
+        pw, pl = price_mid(win) / float(cap_w), price_mid(lose) / float(cap_l)
+        if pw < pl:
+            return f"{a} ₹{rupees(pw)} per litre padta hai, {b} ₹{rupees(pl)}"
+    pc_w, pc_l = win.get("pieces"), lose.get("pieces")
+    if pc_w and pc_l and int(pc_w) > int(pc_l):
+        return f"{a} {int(pc_w)} pieces ka hai, {b_has} sirf {int(pc_l)}"
+    if win.get("condition") == "sealed" and lose.get("condition") != "sealed":
+        return f"{a} sealed hai, bilkul naya"
+    if price_mid(win) > price_mid(lose) * 1.15:
+        return f"{a} behtar quality ka hai (~₹{rupees(price_mid(win))} vs ~₹{rupees(price_mid(lose))})"
+    if norm_type(win.get("itemType")) in needs:
+        return f"ghar ko {a} chahiye tha"
+    return ""
 
 
 def _dispose(gift, giver, reasons):
@@ -184,8 +296,10 @@ def _dispose(gift, giver, reasons):
             return "regift"
         reasons.append(_r("clothes_used", "Kisi zaroorat-mand ke kaam aayega. Daan kar do."))
         return "donate"
-    if mid >= 8000 and new:
-        reasons.append(_r("high_resale", f"Sealed aur mehenga hai (~₹{rupees(mid)}). Bechne pe acche paise milenge."))
+    resale = category in ("kitchen_appliance", "electronics", "personal_care") and mid >= 3500
+    if new and (mid >= 8000 or resale):
+        reasons.append(_r("high_resale", f"{'Sealed' if gift.get('condition') == 'sealed' else 'Unused'} aur mehenga hai (~₹{rupees(mid)}). "
+                                         f"OLX ya Quikr pe ~₹{rupees(mid * (0.7 if gift.get('condition') == 'sealed' else 0.6))} mil sakte hain."))
         return "sell"
     if mid < 500:
         reasons.append(_r("low_value", f"Chhota gift hai (~₹{rupees(mid)}). Daan karna sabse kaam ka."))
@@ -194,14 +308,24 @@ def _dispose(gift, giver, reasons):
     return "regift"
 
 
-def decide_all(gifts, profile=None, rooms=None, people=None):
-    """Return {gift_id: decision} for every active gift without a manual choice."""
+def _qty(g):
+    try:
+        return max(1, int(g.get("quantity") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def plan(gifts, profile=None, rooms=None, people=None):
+    """Decide every active gift, and say which old things at home a new gift replaces.
+
+    Returns {"decisions": {gift_id: decision}, "home": [suggestion, ...]}.
+    """
     people_by_id = _people_map(people)
-    owned = owned_counts(rooms)
+    owned = owned_items(rooms)
     space = area_space(rooms)
     hh = household_size(profile)
     needs = {norm_type(n) for n in (profile or {}).get("needs", [])}
-    decisions = {}
+    decisions, home = {}, []
 
     active = [g for g in gifts if g.get("status", "unsorted") in ACTIVE]
     groups = {}
@@ -218,7 +342,8 @@ def decide_all(gifts, profile=None, rooms=None, people=None):
         category = sample.get("category") or "other"
         area = catalog.CATEGORY_AREA.get(category)
         free = space.get(area) if area else None
-        total = len(items) + owned.get(key, 0)
+        at_home = owned.get(key, [])
+        home_total = sum(o["count"] for o in at_home)
         notes = value_notes(items)
 
         # Things that are never "extra".
@@ -233,14 +358,13 @@ def decide_all(gifts, profile=None, rooms=None, people=None):
             continue
 
         need = catalog.NEED_COUNT.get(t, 1)
+        sizes = []
         if t == "pressure_cooker":
-            sizes = catalog.COOKER_SIZES.get(min(hh, 6), [5])
-            need = len(sizes)
-        kept_manual = sum(1 for g in manual if g["decision"].get("action") == "keep")
-        slots = max(0, need - owned.get(key, 0) - kept_manual)
-
-        if t == "pressure_cooker" and any(g.get("capacityLitres") for g in auto):
             sizes = list(catalog.COOKER_SIZES.get(min(hh, 6), [5]))
+            need = len(sizes)
+        kept_manual = sum(_qty(g) for g in manual if g["decision"].get("action") == "keep")
+
+        if sizes and any(g.get("capacityLitres") for g in auto):
             ranked, rest = [], list(auto)
             for size in sizes:
                 if not rest:
@@ -249,35 +373,77 @@ def decide_all(gifts, profile=None, rooms=None, people=None):
                 ranked.append(best)
                 rest.remove(best)
             ranked += sorted(rest, key=lambda g: -_keep_score(g, profile, people_by_id))
-            size_text = " + ".join(f"{s} L" for s in sizes)
-            size_reason = _r("cooker_size", f"{hh} logon ke ghar ke liye {size_text} cooker sahi rehta hai.")
+            size_reason = _r("cooker_size", f"{hh} logon ke ghar ke liye {' + '.join(f'{x} L' for x in sizes)} cooker sahi rehta hai.")
         else:
             ranked = sorted(auto, key=lambda g: -_keep_score(g, profile, people_by_id))
             size_reason = None
-            sizes = []
 
-        for i, g in enumerate(ranked):
+        # Old or worn things at home can be replaced by a new gift: they stop counting.
+        best = ranked[0]
+        worn = [o for o in at_home if o["condition"] in WORN]
+        upgrade = bool(worn) and best.get("condition") in ("sealed", "new")
+        counted_home = home_total - (sum(o["count"] for o in worn) if upgrade else 0)
+        slots = max(0, need - counted_home - kept_manual)
+        total_units = sum(_qty(g) for g in items) + home_total
+
+        if upgrade and slots > 0:
+            for o in worn:
+                sell = category in ("kitchen_appliance", "electronics") and o["condition"] == "old"
+                home.append({
+                    "key": key, "name": o["name"], "room": o["room"], "count": o["count"],
+                    "action": "sell" if sell else "donate", "giftId": best["id"], "giftName": best.get("name"),
+                    "why": f"Naya {best.get('name')} aa gaya. Purana {o['name']} {'bech' if sell else 'daan kar'} do.",
+                })
+
+        remaining = slots
+        winners = []
+        for g in ranked:
             reasons = []
             giver = _giver(g, people_by_id)
-            if size_reason and (i >= slots or float(g.get("capacityLitres") or 0) in [float(x) for x in sizes]):
+            if size_reason and (remaining <= 0 or float(g.get("capacityLitres") or 0) in [float(x) for x in sizes]):
                 reasons.append(size_reason)
-            if i < slots:
-                if norm_type(g.get("itemType")) in needs:
+            if remaining > 0:
+                remaining -= _qty(g)
+                if upgrade:
+                    names = ", ".join(o["name"] for o in worn)
+                    reasons.append(_r("upgrade", f"Ghar ka {names} purana ho gaya hai. Yeh naya wala rakho."))
+                elif norm_type(g.get("itemType")) in needs:
                     reasons.append(_r("needed", "Ghar mein abhi nahi hai. Kaam aayega!"))
-                elif total <= 1:
+                elif total_units <= 1:
                     reasons.append(_r("first_of_kind", f"Pehla {g.get('name') or 'item'} hai. Rakh lo."))
+                elif len(ranked) > 1 and g is ranked[0]:
+                    why = _why_better(g, ranked[1], profile, people_by_id, for_winner=True)
+                    reasons.append(_r("best_of_group", f"Is tarah ke {len(ranked)} gifts mein yeh sabse achha hai: {why}." if why
+                                      else f"Is tarah ke {len(ranked)} gifts aaye, sab ek jaise. Yeh rakh lo."))
                 else:
-                    reasons.append(_r("best_of_group", "Is group mein yeh sabse kaam ka hai. Yeh rakho."))
-                if free == "none" and price_mid(g) < 3000 and norm_type(g.get("itemType")) not in needs:
+                    reasons.append(_r("kept", "Ghar mein jagah aur zaroorat dono hai. Rakho."))
+                essential = t in ESSENTIAL or bool(sizes)
+                mid = price_mid(g)
+                luxury = ((g.get("brand") or "").strip().lower() in catalog.LUXURY_BRANDS and mid >= 15000 and t not in needs
+                          and not essential and giver.get("closeness") != "close" and g.get("condition") == "sealed")
+                if (free == "none" and mid < 3000 and t not in needs and not upgrade and not essential) or luxury:
+                    reasons[:] = [x for x in reasons if x["code"] not in ("first_of_kind", "best_of_group", "kept")]
+                if free == "none" and mid < 3000 and t not in needs and not upgrade and not essential:
                     reasons.append(_r("no_space", f"{AREA_LABEL.get(area, 'Ghar')} mein jagah nahi bachi."))
                     action = _dispose(g, giver, reasons)
+                elif luxury:
+                    reasons.append(_r("luxury_sell", f"Arey, {g.get('brand')}! ~₹{rupees(mid)} ka hai aur sealed hai. "
+                                                     f"Zaroorat nahi toh OLX pe ~₹{rupees(mid * 0.7)} milenge. Pasand hai toh 'Rakho' daba do."))
+                    action = "sell"
                 else:
                     action = "keep"
+                    winners.append(g)
             else:
-                have = owned.get(key, 0)
                 enough = need if need < 99 else 1
-                text = (f"Ghar mein ab {total} ho jayenge ({have} pehle se + {len(items)} gift). {enough} kaafi hai." if have
-                        else f"{len(items)} aa gaye hain, {enough} kaafi hai.")
+                if winners:
+                    win = winners[0]
+                    why = _why_better(win, g, profile, people_by_id)
+                    text = (f"{win.get('name')} rakh rahe hain, kyunki {why}. {enough} kaafi hai." if why
+                            else f"{win.get('name')} rakh rahe hain. Dono ek jaise hain, {enough} kaafi hai.")
+                elif home_total:
+                    text = f"Ghar mein pehle se {home_total} hai. {enough} kaafi hai."
+                else:
+                    text = f"{total_units} aa gaye hain, {enough} kaafi hai."
                 reasons.append(_r("duplicate", text))
                 if free == "plenty" and category in DURABLE and price_mid(g) >= 1000:
                     reasons.append(_r("spare_space", f"{AREA_LABEL.get(area, 'Ghar')} mein jagah hai. Spare rakh lo, ya agle function mein aage do."))
@@ -285,7 +451,27 @@ def decide_all(gifts, profile=None, rooms=None, people=None):
                 else:
                     action = _dispose(g, giver, reasons)
             decisions[g["id"]] = {"action": action, "reasons": reasons, "notes": notes}
-    return decisions
+    for d in decisions.values():
+        d["summary"] = headline(d["reasons"])
+    return {"decisions": decisions, "home": home}
+
+
+HEADLINE_ORDER = ["upgrade", "needed", "luxury_sell", "duplicate", "best_of_group", "no_space", "close_giver", "high_resale", "cash",
+                  "jewellery", "sweets", "first_of_kind", "spare_space"]
+
+
+def headline(reasons):
+    """The one reason that explains this gift best, for the card in the pile."""
+    for code in HEADLINE_ORDER:
+        for r in reasons:
+            if r["code"] == code:
+                return r["text"]
+    return reasons[0]["text"] if reasons else ""
+
+
+def decide_all(gifts, profile=None, rooms=None, people=None):
+    """Return {gift_id: decision} for every active gift without a manual choice."""
+    return plan(gifts, profile, rooms, people)["decisions"]
 
 
 # ---------------------------------------------------------------- events

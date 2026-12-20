@@ -9,3 +9,6 @@ backend/.env
 frontend/.env
 frontend/.env.local
 .DS_Store
+
+# test kit output (downloaded photos, voice notes, report)
+tools/test_kit/out/

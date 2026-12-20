@@ -1,10 +1,12 @@
 """What each API call does. Every function takes the signed-in user's id."""
 import datetime as dt
+import re
 import uuid
 
 from . import ai, catalog, places, quotes, rules, voice
 from .blobs import get_blobs, new_key, owns
 from .store import get_store
+from .translit import roman, tidy_name
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
@@ -110,6 +112,7 @@ def save_person(uid, data):
     name = (data.get("name") or "").strip()
     if not name:
         raise BadRequest("Name is required")
+    name = tidy_name(name)
     pid = data.get("id") or new_id()
     person = get_store().get(uid, "PERSON", pid) or {"id": pid, "createdAt": now()}
     household_id = data.get("householdId") or person.get("householdId")
@@ -137,7 +140,8 @@ def delete_household(uid, hid):
 
 
 def find_or_create_person(uid, name, relation="", closeness="family"):
-    wanted = (name or "").strip().lower()
+    name = tidy_name(name or "")
+    wanted = name.strip().lower()
     if not wanted:
         return None
     for p in list_people(uid):
@@ -172,6 +176,25 @@ def get_gift(uid, gid):
     return g
 
 
+PIECE_TYPES = {"dinner_set", "glass_set", "cookware_set", "cutlery_set", "tumbler_set", "water_bottle_set", "towel_set"}
+
+
+def useful_question(q, item):
+    """Ask only what changes the decision: litres for cookers, pieces for sets, sealed or not, clothes size."""
+    field, t, cat = q.get("field"), rules.norm_type(item.get("itemType")), item.get("category")
+    if field == "capacityLitres":
+        return t == "pressure_cooker" and not item.get("capacityLitres")
+    if field == "pieces":
+        return t in PIECE_TYPES and not item.get("pieces")
+    if field == "condition":
+        return cat not in ("sweets_food", "cash_voucher", "jewellery")
+    if field == "size":  # sarees and dupattas have no size
+        return cat == "clothing" and not item.get("size") and t not in ("saree", "dupatta", "shawl", "stole")
+    if field in ("giver", "giverName"):
+        return True
+    return False
+
+
 def analyze_gift(uid, photo_keys, note=""):
     images = _images(uid, photo_keys)
     if not images and not note:
@@ -184,6 +207,9 @@ def analyze_gift(uid, photo_keys, note=""):
     for item in result["items"]:
         key = rules.group_key(item)
         item["alreadyHave"] = sum(1 for g in gifts if rules.group_key(g) == key) + owned.get(key, 0)
+    result["questions"] = [q for q in result["questions"] if useful_question(q, first)]
+    if any(q.get("field") == "condition" for q in result["questions"]):
+        first["condition"] = ""  # Didi is asking, so don't pretend to know
     result["reaction"] = quotes.reaction(first, existing_same=same, pile_count=len(gifts), seed=f"{uid}{len(gifts)}{first['itemType']}")
     return result
 
@@ -193,11 +219,48 @@ def describe_gift(uid, text, photo_keys=None):
     text = (text or "").strip()
     if not text and not photo_keys:
         raise BadRequest("Gift ke baare mein kuch bolo")
-    said = ai.get_tasks().parse_dictation(text, list_people(uid)) if text else {}
-    result = analyze_gift(uid, photo_keys or [], text)
-    giver = {"name": said.get("giverName", ""), "relation": said.get("relation", ""), "personId": said.get("personId", "")}
-    if said.get("condition") and result["items"]:
-        result["items"][0]["condition"] = said["condition"]
+    from concurrent.futures import ThreadPoolExecutor
+
+    people = list_people(uid)
+    with ThreadPoolExecutor(max_workers=2) as pool:  # the two AI calls run side by side
+        said_job = pool.submit(ai.get_tasks().parse_dictation, text, people) if text else None
+        result = analyze_gift(uid, photo_keys or [], text)
+        said = said_job.result() if said_job else {}
+    giver = {"name": tidy_name(said.get("giverName", "")), "relation": roman(said.get("relation", "")), "personId": said.get("personId", "")}
+    rel, closeness = rules.guess_relation(giver["name"])
+    giver["relation"] = giver["relation"] or rel
+    giver["closeness"] = closeness or "family"
+    first = result["items"][0] if result["items"] else {}
+    said_type = rules.norm_type(said.get("itemType") or said.get("itemName") or "")
+    if first and said_type in rules._known_types() and rules.norm_type(first.get("itemType")) != said_type:
+        first["itemType"] = said_type  # they said what it is; the photo may show something else
+        if said.get("itemName"):
+            first["name"] = said["itemName"][:1].upper() + said["itemName"][1:]
+        guide = catalog.PRICE_GUIDE.get(said_type)
+        if guide and first.get("priceSource") != "ai_estimate":
+            first["priceMin"], first["priceMax"] = guide
+    spoken = ai.mock_item_from_note(text) or {}
+    if first and spoken.get("itemType") == rules.norm_type(first.get("itemType")):
+        for k in ("capacityLitres", "pieces"):
+            if spoken.get(k) and not first.get(k):
+                first[k] = spoken[k]
+        result["questions"] = [q for q in result["questions"] if not (q.get("field") in ("capacityLitres", "pieces") and first.get(q["field"]))]
+    spoken_brand = ai.brand_in_text(text)
+    if first and spoken_brand and spoken_brand.lower() != (first.get("brand") or "").lower():
+        old_brand = first.get("brand") or ""
+        name = first.get("name") or ""
+        name = re.sub(re.escape(old_brand), spoken_brand, name, flags=re.I) if old_brand and old_brand.lower() in name.lower() \
+            else f"{spoken_brand} {name[:1].lower() + name[1:]}"
+        first.update(brand=spoken_brand, name=name)
+        first["priceMin"], first["priceMax"] = ai.price_for(first.get("itemType"), spoken_brand, first.get("priceMin"), first.get("priceMax"))
+    # Clear words like "sealed", "pack", "khula" beat the model's guess.
+    condition = (voice.extract_answer("condition", text) if text else None) or said.get("condition")
+    if condition and first:
+        first["condition"] = condition
+    # Don't ask what was already said.
+    known = {"condition": bool(condition), "capacityLitres": bool(first.get("capacityLitres")), "pieces": bool(first.get("pieces")),
+             "brand": bool(first.get("brand")), "colour": bool(first.get("colour")), "giver": bool(giver["name"] or giver["personId"])}
+    result["questions"] = [q for q in result["questions"] if not known.get(q.get("field"))]
     if not giver["name"] and not giver["personId"]:
         result["questions"] = [{"field": "giver", "question": "Yeh gift kisne diya?"}] + result["questions"]
     result["giver"] = giver
@@ -208,17 +271,21 @@ def describe_gift(uid, text, photo_keys=None):
 def answer_question(uid, field, question, text):
     """Turn a spoken or typed answer into a field value: rules first, AI if needed."""
     value = voice.extract_answer(field, text)
-    if value is None and ai.get_tasks().__class__.__name__ == "BedrockTasks" and text:
+    unsure_name = field in ("giver", "giverName") and value and (not str(value).isascii() or len(str(value).split()) > 3)
+    if (value is None or unsure_name) and ai.get_tasks().__class__.__name__ == "BedrockTasks" and text:
         try:
             raw = ai.get_tasks().ask_json(
                 ai.GIFT_SYSTEM,
                 f'Question to the couple: "{question}"\nTheir answer: "{text}"\nField: {field}\n'
                 'Return JSON {"value": ...}: a number for capacityLitres/pieces/quantity/priceMin/priceMax, '
-                'one of sealed/new/used for condition, a short name for giver, otherwise short text. Use null if unclear.',
+                'one of sealed/new/used for condition, the giver\'s short name in English letters for giver (e.g. Mehta ji), '
+                'otherwise short text. Use null if unclear.',
             )
             value = raw.get("value")
         except Exception:
             value = None
+    if field in ("giver", "giverName") and isinstance(value, str):
+        value = tidy_name(value)
     return {"field": field, "value": value, "heard": text}
 
 
@@ -239,8 +306,12 @@ def create_gifts(uid, data):
     giver = None
     if data.get("giverId"):
         giver = get_store().get(uid, "PERSON", data["giverId"])
+    if data.get("giverName"):
+        data["giverName"] = tidy_name(data["giverName"])
     if not giver and data.get("giverName"):
-        giver = find_or_create_person(uid, data["giverName"], data.get("giverRelation", ""), data.get("giverCloseness") or "family")
+        rel, closeness = rules.guess_relation(data["giverName"])
+        giver = find_or_create_person(uid, data["giverName"], data.get("giverRelation") or rel,
+                                      data.get("giverCloseness") or closeness or "family")
     saved = []
     for raw in items[:6]:
         item = ai.clean_item(raw)
@@ -258,8 +329,12 @@ def create_gifts(uid, data):
             "updatedAt": now(),
         })
         get_store().put(uid, "GIFT", gift["id"], gift)
-        saved.append(_view(gift))
-    return {"gifts": saved, "giver": giver}
+        saved.append(gift)
+    ids = [g["id"] for g in saved]
+    resort = sort_pile(uid, new_ids=ids)
+    fresh = [_view(get_store().get(uid, "GIFT", i)) for i in ids]
+    return {"gifts": fresh, "giver": giver, "changes": resort["changes"],
+            "home": [h for h in resort["home"] if h.get("giftId") in ids]}
 
 
 def update_gift(uid, gid, patch):
@@ -292,26 +367,69 @@ def delete_gift(uid, gid):
     return {"ok": True}
 
 
-def sort_pile(uid):
+ACTION_LABEL = {"keep": "Rakho", "regift": "Aage do", "sell": "Becho", "donate": "Daan", "unsorted": "Sort baaki"}
+
+
+def _home_id(item):
+    import hashlib
+
+    return hashlib.sha1(f"{item['key']}|{item['name']}|{item.get('room')}".encode()).hexdigest()[:10]
+
+
+def home_items(uid):
+    saved = get_store().get(uid, "PLAN", "home") or {}
+    done = set(saved.get("done") or [])
+    return [dict(i, done=i["id"] in done) for i in saved.get("items") or []]
+
+
+def home_item_done(uid, hid, done=True):
+    saved = get_store().get(uid, "PLAN", "home") or {"items": [], "done": []}
+    marks = set(saved.get("done") or [])
+    (marks.add if done else marks.discard)(hid)
+    saved["done"] = sorted(marks)
+    get_store().put(uid, "PLAN", "home", saved)
+    return {"ok": True}
+
+
+def sort_pile(uid, new_ids=()):
+    """Re-decide the whole pile. Returns counts, what changed and why, and old things at home to clear out."""
     store = get_store()
     gifts = store.list(uid, "GIFT")
-    decisions = rules.decide_all(gifts, get_profile(uid), list_rooms(uid), list_people(uid))
+    before = {g["id"]: g.get("status", "unsorted") for g in gifts}
+    result = rules.plan(gifts, get_profile(uid), list_rooms(uid), list_people(uid))
+    decisions = result["decisions"]
     counts = {"keep": 0, "regift": 0, "sell": 0, "donate": 0}
-    changed = []
+    changed, changes = [], []
     for g in gifts:
         d = decisions.get(g["id"])
         if not d:
             if g.get("status") in counts:
                 counts[g["status"]] += 1
             continue
-        d["decidedAt"] = now()
-        g["decision"] = d
-        g["status"] = d["action"]
-        g["updatedAt"] = now()
-        store.put(uid, "GIFT", g["id"], g)
+        old = g.get("decision") or {}
+        same = old.get("action") == d["action"] and old.get("reasons") == d["reasons"] and old.get("notes") == d["notes"] \
+            and old.get("summary") == d.get("summary") \
+            and g.get("status") == d["action"]
+        if not same:  # only write what changed: the pile is re-sorted on every new gift
+            d["decidedAt"] = now()
+            g["decision"] = d
+            g["status"] = d["action"]
+            g["updatedAt"] = now()
+            store.put(uid, "GIFT", g["id"], g)
         counts[d["action"]] += 1
         changed.append({"id": g["id"], "name": g.get("name"), "action": d["action"]})
-    return {"counts": counts, "changed": changed, "message": quotes.sort_done(seed=uid + str(len(changed)))}
+        if g["id"] not in new_ids and before.get(g["id"]) not in ("unsorted", d["action"]):
+            changes.append({"id": g["id"], "name": g.get("name"), "from": ACTION_LABEL.get(before[g["id"]], before[g["id"]]),
+                            "to": ACTION_LABEL[d["action"]], "action": d["action"],
+                            "why": " ".join(r["text"] for r in d["reasons"] if r["code"] != "cooker_size")[:240]})
+    saved = store.get(uid, "PLAN", "home") or {"done": []}
+    items = []
+    for item in result["home"]:
+        item = dict(item, id=_home_id(item))
+        items.append(item)
+    store.put(uid, "PLAN", "home", {"items": items, "done": [i for i in saved.get("done") or [] if i in {x["id"] for x in items}]})
+    return {"counts": counts, "changed": changed, "changes": changes, "home": home_items(uid),
+            "message": quotes.sort_done(seed=uid + str(len(changed)))}
 
 
 def listing(uid, gid):
@@ -349,7 +467,31 @@ def analyze_room(uid, name, photo_keys, description):
     images = _images(uid, photo_keys, limit=3)
     if not images:
         raise BadRequest("Add at least one photo of the room")
-    return ai.get_tasks().analyze_room(images, description, name or "room")
+    return ai.merge_said_items(ai.get_tasks().analyze_room(images, description, name or "room"), description)
+
+
+def _apply_room_answers(uid, room_name, analysis, answers):
+    """Make the 3 answers count: they update what the home needs, what it has, and free space."""
+    qa = [(q.get("question", ""), (answers or {}).get(str(i), "")) for i, q in enumerate(analysis.get("questions") or [])]
+    qa = [(q, a) for q, a in qa if a and a.strip()]
+    if not qa:
+        return {"needs": [], "have": [], "space": None}
+    simple = ai.room_answers_rules(qa)
+    try:
+        found = ai.get_tasks().room_answers(room_name, qa)
+    except Exception:
+        found = simple
+    # Both readings count: the AI for free-form answers, the rules for plain "nahi, microwave nahi hai".
+    found = {"needs": sorted(set(found["needs"]) | set(simple["needs"])),
+             "have": found["have"] + [h for h in simple["have"] if h["itemType"] not in {x["itemType"] for x in found["have"]}],
+             "space": found["space"] or simple["space"]}
+    have_types = {h["itemType"] for h in found["have"]}
+    found["needs"] = [n for n in found["needs"] if n not in have_types]
+    if found["needs"]:
+        profile = get_profile(uid)
+        profile["needs"] = sorted(set(profile.get("needs") or []) | set(found["needs"]))
+        get_store().put(uid, "PROFILE", "me", profile)
+    return found
 
 
 def save_room(uid, data):
@@ -361,17 +503,26 @@ def save_room(uid, data):
             raise BadRequest("Photo not found")
     rid = data.get("id") or new_id()
     room = get_store().get(uid, "ROOM", rid) or {"id": rid, "createdAt": now()}
+    analysis = dict(data["analysis"])
+    answers = dict(data.get("answers") or {})
+    learned = _apply_room_answers(uid, data.get("name") or "room", analysis, answers)
+    seen = {i.get("itemType") for i in analysis.get("itemsSeen") or []}
+    analysis["itemsSeen"] = list(analysis.get("itemsSeen") or []) + [i for i in learned["have"] if i.get("itemType") not in seen]
+    if not answers.get("space"):
+        answers["space"] = learned["space"] or analysis.get("spaceSaid") or answers.get("space")
     room.update({
         "name": (data.get("name") or "Room")[:40],
         "photoKeys": (data.get("photoKeys") or [])[:3],
         "description": (data.get("description") or "")[:1000],
-        "analysis": data["analysis"],
-        "answers": data.get("answers") or {},
-        "area": data["analysis"].get("area"),
+        "analysis": analysis,
+        "answers": answers,
+        "area": analysis.get("area"),
+        "learned": learned,
         "updatedAt": now(),
     })
     get_store().put(uid, "ROOM", rid, room)
-    return room
+    resort = sort_pile(uid) if get_store().list(uid, "GIFT") else None
+    return {**room, "resort": resort}
 
 
 def delete_room(uid, rid):
@@ -429,7 +580,7 @@ def save_event(uid, data):
         raise BadRequest("Date must look like 2027-01-15") from exc
     eid = data.get("id") or new_id()
     event = get_store().get(uid, "EVENT", eid) or {"id": eid, "createdAt": now()}
-    host_name = data.get("hostName") or event.get("hostName") or ""
+    host_name = tidy_name(data.get("hostName") or event.get("hostName") or "")
     host_person = data.get("hostPersonId") or event.get("hostPersonId") or ""
     if not host_person and host_name and data.get("type") != "festival":
         host_person = find_or_create_person(uid, host_name, data.get("hostRelation", ""))["id"]
@@ -526,10 +677,25 @@ def dashboard(uid, email=""):
         "recent": gifts[:6],
         "rooms": len(list_rooms(uid)),
         "people": len(list_people(uid)),
+        "home": [h for h in home_items(uid) if not h["done"]],
     }
 
 
-def transcribe(uid, key, lang="hi-IN"):
+def transcribe(uid, key=None, lang="hi-IN", audio_b64=None, fmt="wav"):
+    """Speech to text from an inline recording (preferred: one round trip) or an uploaded S3 key."""
+    import base64
+    import binascii
+
+    if audio_b64:
+        try:
+            audio = base64.b64decode(audio_b64, validate=False)
+        except (binascii.Error, ValueError) as exc:
+            raise BadRequest("Recording could not be read") from exc
+        if len(audio) > 4 * 1024 * 1024:
+            raise BadRequest("Recording too long. Keep it under 30 seconds.")
+        if fmt not in ("wav", "mp3", "webm", "ogg", "m4a", "flac"):
+            raise BadRequest("Unsupported audio format")
+        return voice.transcribe(None, lang, audio=audio, fmt=fmt)
     if not owns(uid, key):
         raise BadRequest("Recording not found")
     return voice.transcribe(key, lang)

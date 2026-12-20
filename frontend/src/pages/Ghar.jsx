@@ -154,8 +154,14 @@ function RoomScan({ onSaved }) {
   };
   const save = async () => {
     try {
-      await post("/api/rooms", { name, photoKeys: keys, description: desc, analysis, answers });
-      toast(`**${name}** scan save ho gaya!`);
+      const saved = await post("/api/rooms", { name, photoKeys: keys, description: desc, analysis, answers });
+      const l = saved.learned || {};
+      const bits = [
+        l.needs?.length ? `chahiye: ${l.needs.map((n) => n.replace(/_/g, " ")).join(", ")}` : "",
+        l.have?.length ? `ghar mein hai: ${l.have.map((h) => h.name).join(", ")}` : "",
+        saved.answers?.space ? `jagah: ${SPACE.find((x) => x.value === saved.answers.space)?.label}` : "",
+      ].filter(Boolean);
+      toast(`**${name}** save! ${bits.length ? `Didi ne note kiya: ${bits.join("; ")}.` : ""} ${saved.resort?.changes?.length ? `${saved.resort.changes.length} gifts ki jagah badli.` : ""}`);
       setFiles([]);
       setDesc("");
       setAnalysis(null);
@@ -205,7 +211,14 @@ function RoomScan({ onSaved }) {
   );
 }
 
-function RoomFacts({ analysis }) {
+const itemLabel = (it) => {
+  const name = it.name || it.itemType.replace(/_/g, " ");
+  const colour = it.colour && !name.toLowerCase().includes(it.colour.toLowerCase()) ? `${it.colour} ` : "";
+  const age = it.condition === "worn" ? " (ghisa hua)" : it.condition === "old" ? " (purana)" : "";
+  return `${it.count > 1 ? it.count + " " : ""}${colour}${name}${age}`;
+};
+
+function RoomFacts({ analysis, learned }) {
   return (
     <div className="room-facts">
       {analysis.storage?.length > 0 && (
@@ -218,7 +231,15 @@ function RoomFacts({ analysis }) {
         </p>
       )}
       {analysis.itemsSeen?.length > 0 && (
-        <p className="hint">Dikh raha hai: {analysis.itemsSeen.map((it) => `${it.count > 1 ? it.count + " " : ""}${it.colour ? it.colour + " " : ""}${it.name || it.itemType}`).join(", ")}</p>
+        <p className="hint">
+          Dikh raha hai:{" "}
+          {analysis.itemsSeen.map(itemLabel).join(", ")}
+        </p>
+      )}
+      {learned?.needs?.length > 0 && (
+        <p className="hint">
+          <Emph text={`Aapke jawab se: ghar ko **${learned.needs.map((n) => n.replace(/_/g, " ")).join(", ")}** chahiye. Aisa gift aaya toh Didi rakhegi.`} />
+        </p>
       )}
       {analysis.colourIdeas?.length > 0 && (
         <div className="colour-ideas">
@@ -262,7 +283,7 @@ function Rooms() {
               Hatao
             </button>
           </div>
-          <RoomFacts analysis={r.analysis} />
+          <RoomFacts analysis={r.analysis} learned={r.learned} />
         </section>
       ))}
     </div>
@@ -352,7 +373,7 @@ function Family() {
 }
 
 export default function Ghar() {
-  const [tab, setTab] = useState("ghar");
+  const [tab, setTab] = useState(() => (window.location.hash.includes("rooms") ? "rooms" : window.location.hash.includes("family") ? "family" : "ghar"));
   return (
     <div className="page">
       <h1 className="page-title">Ghar & family</h1>

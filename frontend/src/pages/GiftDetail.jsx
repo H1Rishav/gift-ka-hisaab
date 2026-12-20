@@ -97,11 +97,16 @@ function ListingPanel({ gift, onDone }) {
   );
 }
 
-function RegiftPanel() {
-  const events = useAsync(() => get("/api/events").then((r) => r.events.slice(0, 6)), []);
+function RegiftPanel({ gift }) {
+  // Only functions where this kind of gift fits: shaadis and the like, and festivals where it is a usual gift.
+  const events = useAsync(
+    () => get("/api/events").then((r) => r.events.filter((e) => !e.festival || (e.giftCategories || []).includes(gift.category)).slice(0, 5)),
+    [gift.category],
+  );
   if (events.loading) return <Spinner />;
   return (
     <div className="event-list">
+      {!events.data?.length && <p className="hint">Abhi koi function nahi jahan yeh de sako. Shaadi ya griha pravesh add karo.</p>}
       {(events.data || []).map((e) => (
         <a key={e.id} href={`#/app/event/${e.id}`} className="event-row">
           <span className="date-block">
@@ -110,7 +115,7 @@ function RegiftPanel() {
           </span>
           <span>
             <span className="event-title">{e.title}</span>
-            <span className="hint">{e.hostName ? `${e.hostName}` : ""}</span>
+            <span className="hint">{e.festival ? "Tyohaar" : e.hostName ? `${e.hostName} ke yahan` : ""}</span>
           </span>
           <span className="link-btn">Yahan du?</span>
         </a>
@@ -224,7 +229,7 @@ export default function GiftDetail({ id }) {
       {action === "regift" && (
         <section className="stack">
           <h2 className="block-title">Kis function mein aage du?</h2>
-          <RegiftPanel />
+          <RegiftPanel gift={gift} />
         </section>
       )}
 

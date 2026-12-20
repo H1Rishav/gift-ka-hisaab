@@ -93,9 +93,9 @@ def test_full_flow():
     status, sorted_ = call("POST", "/api/sort")
     assert status == 200 and sum(sorted_["counts"].values()) == 4
     _, gifts = call("GET", "/api/gifts")
-    by_name = {g["name"]: g for g in gifts["gifts"]}
+    by_type = {g["itemType"]: g for g in gifts["gifts"]}
     assert all(g["decision"] for g in gifts["gifts"])
-    assert by_name["Dinner set, 32 pieces"]["status"] == "keep"
+    assert by_type["dinner_set"]["status"] == "keep"
 
     # Manual override
     gid = gifts["gifts"][0]["id"]
@@ -125,7 +125,7 @@ def test_full_flow():
 
     # Agent (mock) does real work through tools
     _, talk = call("POST", "/api/agent", {"message": "pile sort karo"})
-    assert talk["actions"] and talk["engine"] == "mock"
+    assert talk["actions"] and talk["engine"] == "rules"
     _, talk2 = call("POST", "/api/agent", {"message": "kapde kahan daan karu?"})
     assert "Goonj" in talk2["reply"] or "Share" in talk2["reply"]
 
@@ -157,3 +157,52 @@ def test_unknown_route_and_bad_json():
     event = {"rawPath": "/api/gifts", "requestContext": {"http": {"method": "POST"}},
              "headers": {"authorization": f"Bearer {TOKEN}"}, "body": "{bad"}
     assert lambda_handler(event, None)["statusCode"] == 400
+
+
+def test_auto_sort_changes_and_home_items():
+    call("PUT", "/api/profile", {"city": "pune", "householdSize": 2})
+    # Kitchen scan: mock sees a worn cooker and an old mixer; answers say there is no microwave
+    rkey = upload("room")
+    _, room = call("POST", "/api/rooms/analyze", {"name": "Kitchen", "photoKeys": [rkey], "description": "Upar shelf khaali"})
+    assert any(i["condition"] == "old" for i in room["itemsSeen"])
+    _, saved = call("POST", "/api/rooms", {"name": "Kitchen", "photoKeys": [rkey], "description": "x", "analysis": room,
+                                            "answers": {"1": "Nahi, microwave nahi hai"}})
+    assert "microwave" in saved["learned"]["needs"]
+    _, me = call("GET", "/api/me")
+    assert "microwave" in me["profile"]["needs"]
+
+    # New mixer: kept at once, and the old mixer at home should go
+    _, a = call("POST", "/api/gifts/analyze", {"photoKeys": [], "note": "mixer"})
+    _, created = call("POST", "/api/gifts", {"items": a["items"], "giverName": "Chachi"})
+    assert created["gifts"][0]["status"] == "keep"
+    assert created["home"] and created["home"][0]["action"] == "sell"
+
+    # A cheap dinner set first, then a better one: the first one is moved out, with the reason
+    cheap = {"name": "Cello dinner set", "itemType": "dinner_set", "category": "dinnerware", "pieces": 24, "priceMin": 2000, "priceMax": 3000, "condition": "sealed"}
+    good = dict(cheap, name="Borosil dinner set", pieces=36, priceMin=5000, priceMax=7000)
+    _, c1 = call("POST", "/api/gifts", {"items": [cheap], "giverName": "Rohan"})
+    assert c1["gifts"][0]["status"] == "keep"
+    _, c2 = call("POST", "/api/gifts", {"items": [good], "giverName": "Bua ji"})
+    assert c2["gifts"][0]["status"] == "keep"
+    assert c2["changes"] and c2["changes"][0]["name"] == "Cello dinner set" and "Borosil" in c2["changes"][0]["why"]
+
+    # Home suggestions appear on the dashboard and can be ticked off
+    _, dash = call("GET", "/api/me")
+    hid = dash["home"][0]["id"]
+    call("POST", f"/api/home-items/{hid}/done", {"done": True})
+    _, dash2 = call("GET", "/api/me")
+    assert all(h["id"] != hid for h in dash2["home"])
+
+
+def test_didi_answers_from_data():
+    call("PUT", "/api/profile", {"city": "pune", "householdSize": 5})
+    for note, giver in [("Prestige 5 litre cooker sealed", "Bua ji"), ("Hawkins 3 litre cooker sealed", "Rohan"),
+                        ("Dyson hair dryer sealed", "Vikram")]:
+        _, a = call("POST", "/api/gifts/analyze", {"photoKeys": [], "note": note})
+        call("POST", "/api/gifts", {"items": a["items"], "giverName": giver})
+    _, r1 = call("POST", "/api/agent", {"message": "मेरे pile में कितने cooker हैं, और कौन सा रख रहे हैं?"})
+    assert "2 pressure cooker" in r1["reply"] and r1["engine"] == "rules"
+    _, r2 = call("POST", "/api/agent", {"message": "What should I sell first, and for how much?"})
+    assert "Dyson" in r2["reply"] and "OLX" in r2["reply"]
+    _, r3 = call("POST", "/api/agent", {"message": "पुराना mixer कहाँ दान करूँ?"})
+    assert "Goonj" in r3["reply"] or "Share" in r3["reply"]

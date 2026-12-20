@@ -37,6 +37,15 @@ export async function uploadPhoto(file, kind = "photo") {
   return uploadBlob(small, kind, "image/jpeg");
 }
 
+export function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(new Error("Recording padh nahi paaye"));
+    r.readAsDataURL(blob);
+  });
+}
+
 export function canRecord() {
   return typeof window !== "undefined" && !!(navigator.mediaDevices && window.MediaRecorder);
 }

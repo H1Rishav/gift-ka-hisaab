@@ -1,11 +1,10 @@
-"""Voice: Amazon Transcribe (speech to text) and Amazon Polly (text to speech).
+"""Voice: speech to text on Amazon Bedrock (Voxtral), text to speech with Amazon Polly.
 
-The browser records a short clip, converts it to 16 kHz mono WAV and uploads
-it to S3. We then:
-  1. stream the audio to Amazon Transcribe streaming (fast: text in ~2-4 s),
-  2. if streaming fails for any reason, fall back to a Transcribe batch job
-     that also auto-detects Hindi vs Indian English (slower: ~10-20 s).
-Polly's Kajal voice (neural) reads replies aloud; Aditi is the fallback.
+The browser records a short clip, converts it to 16 kHz mono WAV and sends it
+to the API. Speech-to-text runs on Amazon Bedrock with Mistral's Voxtral model
+(Hindi, Hinglish and Indian English). Amazon Transcribe is used only when
+ALLOW_TRANSCRIBE=1, because AWS free-plan accounts block it with an
+organization policy. Polly's Kajal voice (neural) reads replies aloud.
 """
 import asyncio
 import base64
@@ -130,29 +129,147 @@ def transcribe_batch(key, lang=None):
     raise VoiceError("Transcribe took too long. Try a shorter clip.")
 
 
+# ------------------------------------------------------------------ Voxtral on Bedrock
+
+VOXTRAL_MODELS = ["mistral.voxtral-small-24b-2507", "mistral.voxtral-mini-3b-2507"]
+_working = {}  # remembers which model + request format worked
+
+
+def _prompt(lang):
+    who = ("an Indian speaker talking in Hindi or Hinglish (Hindi mixed with English words)"
+           if lang == "hi-IN" else "an Indian speaker talking in English (may mix a few Hindi words)")
+    return (f"Transcribe this audio exactly as spoken. It is {who}, usually describing a wedding gift and who gave it. "
+            "Write Hindi words in Devanagari and English words, brand names and numbers in English letters. "
+            "Words you will often hear: बुआ जी, मौसी, मामी, चाची, ताऊजी, नानी, दादी, जीजू, भैया, uncle, aunty, sealed, pack, "
+            "pressure cooker, mixer grinder, dinner set, casserole, kaju katli, saree, kurti, bedsheet, microwave, kettle, iron, "
+            "Prestige, Hawkins, Pigeon, Bajaj, Philips, La Opala, Cello, Milton, Borosil, Ajanta, Bombay Dyeing, LG, Samsung, JBL, Dyson. "
+            "Output ONLY the transcription text: no quotes, no translation, no comments. "
+            "If there is no clear speech, output nothing.")
+
+
+def _clean(text):
+    t = (text or "").strip().strip('"').strip("“”").strip()
+    t = re.sub(r"^(transcription|transcript)\s*[:\-]\s*", "", t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _invoke_text(raw):
+    """Pull the text out of an InvokeModel reply, whatever shape it has."""
+    if isinstance(raw, dict):
+        for c in raw.get("choices") or []:
+            msg = c.get("message") or {}
+            content = msg.get("content")
+            if isinstance(content, list):
+                return "".join(p.get("text", "") for p in content if isinstance(p, dict))
+            if content:
+                return content
+            if c.get("text"):
+                return c["text"]
+        for o in raw.get("outputs") or []:
+            if o.get("text"):
+                return o["text"]
+        out = raw.get("output") or {}
+        if isinstance(out, dict) and out.get("message"):
+            return "".join(b.get("text", "") for b in out["message"].get("content", []))
+    return ""
+
+
+def _voxtral_call(client, model, method, audio, fmt, lang):
+    import base64 as b64
+
+    prompt = _prompt(lang)
+    if method == "converse":
+        res = client.converse(
+            modelId=model,
+            messages=[{"role": "user", "content": [{"audio": {"format": fmt, "source": {"bytes": audio}}}, {"text": prompt}]}],
+            inferenceConfig={"maxTokens": 400, "temperature": 0},
+        )
+        return "".join(b.get("text", "") for b in res["output"]["message"]["content"])
+    data = b64.b64encode(audio).decode()
+    part = {"type": "input_audio", "input_audio": {"data": data, "format": fmt} if method == "invoke_obj" else data}
+    body = {"messages": [{"role": "user", "content": [part, {"type": "text", "text": prompt}]}], "max_tokens": 400, "temperature": 0}
+    res = client.invoke_model(modelId=model, body=json.dumps(body), contentType="application/json", accept="application/json")
+    return _invoke_text(json.loads(res["body"].read()))
+
+
+def transcribe_voxtral(audio, fmt, lang):
+    import boto3
+    from botocore.config import Config
+
+    client = boto3.client("bedrock-runtime", region_name=config.settings.region,
+                          config=Config(read_timeout=60, retries={"max_attempts": 1}))
+    forced = config.settings.voice_model_id
+    models = [forced] if forced else VOXTRAL_MODELS
+    tries = []
+    if _working:
+        tries.append((_working["model"], _working["method"]))
+    for m in models:
+        for method in ("converse", "invoke_obj", "invoke_str"):
+            if (m, method) not in tries:
+                tries.append((m, method))
+    errors = []
+    for model, method in tries:
+        try:
+            text = _clean(_voxtral_call(client, model, method, audio, fmt, lang))
+            _working.update(model=model, method=method)
+            return text, model
+        except Exception as exc:
+            errors.append(f"{model.split('.')[-1]}/{method}: {type(exc).__name__}: {str(exc)[:160]}")
+            log.warning("Voxtral attempt failed %s %s: %s", model, method, exc)
+            if "AccessDenied" in str(exc) and "service control policy" in str(exc):
+                break
+    raise VoiceError("Voxtral speech-to-text failed. " + " | ".join(errors[:3]))
+
+
+def _rms(pcm):
+    if len(pcm) < 4:
+        return 0.0
+    count = len(pcm) // 2
+    step = max(1, count // 4000)
+    total, n = 0, 0
+    samples = struct.unpack(f"<{count}h", pcm[: count * 2])[::step]
+    for v in samples:
+        total += v * v
+        n += 1
+    return (total / max(1, n)) ** 0.5 / 32768
+
+
 # ------------------------------------------------------------------ public
 
-def transcribe(key, lang="hi-IN"):
+def transcribe(key=None, lang="hi-IN", audio=None, fmt="wav"):
+    """Speech to text. Pass an S3 key or the audio bytes directly."""
     lang = lang if lang in LANGS else "hi-IN"
     if not config.settings.is_aws_ai:
         demo = {"hi-IN": "Yeh mixer grinder Bua ji ne diya", "en-IN": "This mixer grinder is from Bua ji"}[lang]
         return {"text": demo, "language": lang, "engine": "mock", "mock": True}
-    data = get_blobs().read(key)
+    if audio is None:
+        audio = get_blobs().read(key)
+        fmt = key.rsplit(".", 1)[-1].lower()
+    fmt = {"m4a": "mp4"}.get(fmt, fmt)
     started = time.monotonic()
-    if key.endswith(".wav"):
-        pcm, rate = wav_to_pcm(data)
+    if fmt == "wav":
+        pcm, rate = wav_to_pcm(audio)
         if seconds_of_audio(pcm, rate) < 0.4:
             raise VoiceError("Recording bahut chhoti thi. Thoda lamba bolo.")
-        try:
-            text = transcribe_streaming(pcm, rate, lang)
-            log.info("transcribe streaming ok in %.1fs (%s): %r", time.monotonic() - started, lang, text[:80])
-            if text:
-                return {"text": text, "language": lang, "engine": "streaming"}
-        except Exception as exc:  # missing SDK, network, limits: use batch instead
-            log.warning("streaming transcribe failed, using batch: %s: %s", type(exc).__name__, exc)
+        if _rms(pcm) < 0.004:
+            raise VoiceError("Kuch sunai nahi diya. Mic ke paas bolo aur phir try karo.")
+    try:
+        text, model = transcribe_voxtral(audio, fmt, lang)
+        log.info("voxtral ok in %.1fs (%s, %s): %r", time.monotonic() - started, model, lang, text[:80])
+        return {"text": text, "language": lang, "engine": "voxtral", "model": model,
+                "ms": int((time.monotonic() - started) * 1000)}
+    except VoiceError:
+        if not config.settings.allow_transcribe or not key:
+            raise
+    pcm, rate = wav_to_pcm(audio)
+    try:
+        text = transcribe_streaming(pcm, rate, lang)
+        if text:
+            return {"text": text, "language": lang, "engine": "transcribe-streaming"}
+    except Exception as exc:
+        log.warning("streaming transcribe failed: %s", exc)
     text, detected = transcribe_batch(key, None)
-    log.info("transcribe batch ok in %.1fs (%s): %r", time.monotonic() - started, detected, text[:80])
-    return {"text": text, "language": detected, "engine": "batch"}
+    return {"text": text, "language": detected, "engine": "transcribe-batch"}
 
 
 def speak(text):
@@ -182,6 +299,9 @@ HINDI_NUMBERS = {
     "twelve": 12, "twenty": 20, "thirty": 30, "fifty": 50,
     "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10,
     "बारह": 12, "बीस": 20, "तीस": 30, "पचास": 50,
+    "atharah": 18, "athara": 18, "chaubees": 24, "battees": 32, "paintees": 35, "chhattees": 36, "chalees": 40, "chalis": 40,
+    "eighteen": 18, "twentyfour": 24, "thirtytwo": 32, "forty": 40,
+    "अठारह": 18, "चौबीस": 24, "बत्तीस": 32, "पैंतीस": 35, "छत्तीस": 36, "चालीस": 40, "अड़तालीस": 48,
 }
 FRACTIONS = {"dedh": 1.5, "डेढ़": 1.5, "dhai": 2.5, "dhaai": 2.5, "ढाई": 2.5}
 NUMERIC_FIELDS = {"capacityLitres", "pieces", "quantity", "priceMin", "priceMax"}
@@ -218,15 +338,22 @@ def extract_answer(field, text):
     if field in NUMERIC_FIELDS:
         return _number(t)
     if field == "condition":
-        if re.search(r"seal|band|pack|सील|बंद|पैक", low):
+        not_used = re.search(r"unused|not used|never used|use\s*(nahi|nahin|नहीं)|इस्तेमाल\s*नहीं", low)
+        opened = re.search(r"khul|\bopen|unpack|खुल|seal\s*(toot|tut|khul|nahi|nahin|नहीं)|not sealed", low)
+        if re.search(r"seal|band|pack|सील|बंद|पैक", low) and not opened:
             return "sealed"
-        if re.search(r"use|purana|old|इस्तेमाल|पुराना", low):
+        if not not_used and re.search(r"\bused\b|use ho|use kiya|istemaal|purana|purani|\bold\b|इस्तेमाल|पुराना|पुरानी", low):
             return "used"
-        if re.search(r"khul|open|naya|new|खुल|नया", low):
+        if opened or not_used or re.search(r"naya|nayi|\bnai\b|\bnew\b|नया|नई|नए|नयी", low):
             return "new"
         return None
     if field in ("giver", "giverName"):
-        name = re.sub(r"\b(ne|diya|di|hai|tha|thi|gift|kiya|yeh|ye|from|by|gave|it|this|was)\b|ने|दिया|दी|है|था|यह", " ", t, flags=re.I)
-        name = re.sub(r"\s+", " ", name).strip(" .,!?")
+        from .translit import roman
+
+        name = re.sub(r"\b(ne|diya|di|dee|hai|tha|thi|gift|kiya|yeh|ye|from|by|gave|it|this|was|my|mere|meri|hamare)\b|ने|दिया|दी|है|था|यह",
+                      " ", roman(t), flags=re.I)
+        name = re.sub(r"\s+", " ", name).strip(" .,!?।")
+        name = re.sub(r"^.*\b(ke|ki|ka|wale|wali|waale)\s+(?=\S)", "", name, flags=re.I)  # "Office ke Mehta ji" -> "Mehta ji"
+        name = re.sub(r"^((office|best|close|school|college)\s+)?(friend|dost|colleague|padosi|neighbour|neighbor)\s+(?=\S)", "", name, flags=re.I)
         return name[:60] or None
     return t[:120] or None
