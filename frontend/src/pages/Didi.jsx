@@ -4,7 +4,7 @@ import { Didi } from "../art/People.jsx";
 import { Emph, JumpyText, Spinner } from "../components/Fun.jsx";
 import { LangSwitch, MicButton } from "../components/Inputs.jsx";
 import { del, post } from "../lib/api.js";
-import { playSpeech } from "../lib/media.js";
+import { playSpeech, speakInBrowser } from "../lib/media.js";
 
 const SUGGESTIONS = ["Meri pile sort karo", "Mausi ji ke griha pravesh pe kya du?", "Kapde kahan daan karu?", "Kitne gifts bache hain sort hone ko?"];
 
@@ -42,9 +42,10 @@ export default function DidiPage() {
     try {
       const res = await post("/api/agent", { message, speak: voice });
       setMsgs((m) => [...m, { role: "didi", text: res.reply, actions: res.actions, speech: res.speech }]);
-      if (voice && res.speech) {
+      if (voice) {
         audio.current?.pause();
-        audio.current = playSpeech(res.speech);
+        if (res.speech) audio.current = playSpeech(res.speech);
+        else speakInBrowser(res.reply);
       }
     } catch (e) {
       setMsgs((m) => [...m, { role: "didi", text: e.message, error: true }]);
@@ -102,8 +103,8 @@ export default function DidiPage() {
                     ))}
                   </ul>
                 )}
-                {m.speech && (
-                  <button type="button" className="link-btn" onClick={() => playSpeech(m.speech)}>
+                {!m.error && (
+                  <button type="button" className="link-btn" onClick={() => (m.speech ? playSpeech(m.speech) : speakInBrowser(m.text))}>
                     <Icon name="speaker" size={16} /> Suno
                   </button>
                 )}

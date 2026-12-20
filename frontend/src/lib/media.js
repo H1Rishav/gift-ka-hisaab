@@ -163,13 +163,34 @@ export function setLang(lang) {
 }
 
 let current = null;
+
+// Speak with the browser's own voice (used when Polly returns nothing).
+export function speakInBrowser(text) {
+  const synth = typeof window !== "undefined" && window.speechSynthesis;
+  if (!synth || !text) return;
+  const clean = String(text).replace(/\*\*/g, "");
+  const hindi = /[\u0900-\u097F]/.test(clean) || getLang() === "hi-IN";
+  const voices = synth.getVoices();
+  const voice =
+    voices.find((v) => v.lang?.toLowerCase().startsWith(hindi ? "hi" : "en-in")) ||
+    voices.find((v) => v.lang?.toLowerCase().startsWith(hindi ? "en-in" : "en")) ||
+    null;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(clean);
+  if (voice) u.voice = voice;
+  u.lang = voice?.lang || (hindi ? "hi-IN" : "en-IN");
+  u.rate = 1;
+  synth.speak(u);
+}
+
 export async function speakText(text) {
   try {
     const res = await post("/api/voice/speak", { text });
     current?.pause();
-    current = playSpeech(res.speech);
+    current = res.speech ? playSpeech(res.speech) : null;
+    if (!res.speech) speakInBrowser(text);
   } catch {
-    /* speaking is a bonus; never block the flow */
+    speakInBrowser(text);
   }
 }
 

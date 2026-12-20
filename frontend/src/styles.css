@@ -1444,6 +1444,13 @@ textarea::placeholder {
 .mic-error {
   flex-basis: 100%;
 }
+.mic-live {
+  flex-basis: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-style: italic;
+}
 .lang-switch {
   display: inline-flex;
   padding: 3px;

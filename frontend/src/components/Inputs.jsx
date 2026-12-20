@@ -26,21 +26,53 @@ export function LangSwitch() {
   );
 }
 
+// Speech-to-text engine.
+//  "browser": the browser's own speech recognition (Chrome, Edge, Safari on iPad/iPhone). Instant, live captions.
+//  "aws":     record -> S3 -> Amazon Transcribe. Used when the browser has no speech recognition.
+// Free-plan AWS accounts block Transcribe, so "auto" prefers the browser engine.
+const SR = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+const STT = (import.meta.env && import.meta.env.VITE_STT) || "auto";
+function engine() {
+  if (STT === "aws") return canRecord() ? "aws" : null;
+  if (SR) return "browser";
+  return STT === "browser" ? null : canRecord() ? "aws" : null;
+}
+const SR_ERRORS = {
+  "not-allowed": "Mic ki permission do (address bar ke paas mic icon), phir try karo.",
+  "service-not-allowed": "Is browser mein voice band hai. Chrome, Edge ya Safari use karo.",
+  "no-speech": "Kuch sunai nahi diya. Mic ke paas bolo aur phir try karo.",
+  "audio-capture": "Mic nahi mila. Mic connect karke try karo.",
+  network: "Voice ke liye internet chahiye. Connection check karo.",
+  "language-not-supported": "Yeh language is browser mein nahi chalti. English try karo.",
+};
+
 export function MicButton({ onText, label = "Bol ke batao", big = false, compact = false, disabled = false, showLang = true }) {
   const [state, setState] = useState("idle");
   const [secs, setSecs] = useState(0);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [live, setLive] = useState("");
   const rec = useRef(null);
+  const sr = useRef(null);
+  const finalText = useRef("");
+  const interim = useRef("");
+  const srError = useRef("");
+  const stopped = useRef(false);
   const timer = useRef(null);
   const raf = useRef(0);
   const btn = useRef(null);
+  const kind = engine();
 
   useEffect(
     () => () => {
       clearInterval(timer.current);
       cancelAnimationFrame(raf.current);
       rec.current?.cancel();
+      try {
+        sr.current?.abort();
+      } catch {
+        /* ignore */
+      }
     },
     [],
   );
@@ -50,31 +82,70 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, compact
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secs, state]);
 
-  if (!canRecord()) return <p className="hint">Is browser mein mic nahi mila. Likh ke batao.</p>;
+  if (!kind) return <p className="hint">Is browser mein voice nahi chalegi. Chrome, Edge ya Safari use karo, ya likh ke batao.</p>;
 
+  const beginTimer = () => {
+    setSecs(0);
+    clearInterval(timer.current);
+    timer.current = setInterval(() => setSecs((x) => x + 1), 1000);
+  };
+
+  // ---------------- browser speech recognition
+  const finishBrowser = () => {
+    clearInterval(timer.current);
+    const text = `${finalText.current} ${interim.current}`.replace(/\s+/g, " ").trim();
+    sr.current = null;
+    setState("idle");
+    setLive("");
+    if (text) onText(text, getLang());
+    else setError(SR_ERRORS[srError.current] || "Kuch sunai nahi diya. Mic dabao, bolo, phir dabao.");
+  };
+
+  const startBrowser = () => {
+    const r = new SR();
+    r.lang = getLang();
+    r.interimResults = true;
+    r.continuous = true;
+    r.maxAlternatives = 1;
+    finalText.current = "";
+    interim.current = "";
+    srError.current = "";
+    stopped.current = false;
+    r.onresult = (e) => {
+      let now = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) finalText.current += ` ${res[0].transcript}`;
+        else now += res[0].transcript;
+      }
+      interim.current = now;
+      setLive(`${finalText.current} ${now}`.trim());
+    };
+    r.onerror = (e) => {
+      srError.current = e.error;
+    };
+    r.onend = finishBrowser;
+    sr.current = r;
+    r.start();
+    setState("recording");
+    beginTimer();
+  };
+
+  // ---------------- record + Amazon Transcribe
   const meter = () => {
     if (rec.current && btn.current) btn.current.style.setProperty("--lvl", rec.current.level().toFixed(3));
     raf.current = requestAnimationFrame(meter);
   };
 
-  const start = async () => {
-    setError("");
-    setNote("");
-    try {
-      rec.current = new Recorder();
-      await rec.current.start();
-      setState("recording");
-      setSecs(0);
-      timer.current = setInterval(() => setSecs((s) => s + 1), 1000);
-      raf.current = requestAnimationFrame(meter);
-    } catch {
-      setError("Mic ki permission do (address bar ke paas mic icon), phir try karo.");
-      setState("idle");
-    }
+  const startAws = async () => {
+    rec.current = new Recorder();
+    await rec.current.start();
+    setState("recording");
+    beginTimer();
+    raf.current = requestAnimationFrame(meter);
   };
 
-  const stop = async () => {
-    clearInterval(timer.current);
+  const stopAws = async () => {
     cancelAnimationFrame(raf.current);
     btn.current?.style.setProperty("--lvl", "0");
     if (!rec.current) return;
@@ -93,6 +164,35 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, compact
       setError(e.message || "Awaaz samajh nahi aayi");
     }
     setState("idle");
+  };
+
+  const start = async () => {
+    setError("");
+    setNote("");
+    setLive("");
+    try {
+      if (kind === "browser") startBrowser();
+      else await startAws();
+    } catch {
+      setError(SR_ERRORS["not-allowed"]);
+      setState("idle");
+    }
+  };
+
+  const stop = () => {
+    clearInterval(timer.current);
+    if (kind === "browser") {
+      if (stopped.current) return;
+      stopped.current = true;
+      setState("working");
+      try {
+        sr.current?.stop();
+      } catch {
+        finishBrowser();
+      }
+    } else {
+      stopAws();
+    }
   };
 
   const busy = state === "working";
@@ -116,6 +216,7 @@ export function MicButton({ onText, label = "Bol ke batao", big = false, compact
       )}
       {compact && state !== "idle" && <span className="mic-label">{state === "recording" ? `${secs}s` : "..."}</span>}
       {showLang && !compact && state === "idle" && <LangSwitch />}
+      {live && <span className="mic-live">"{live}"</span>}
       {error && <span className="error-note mic-error">{error}</span>}
       {note && <span className="hint mic-error">{note}</span>}
     </div>

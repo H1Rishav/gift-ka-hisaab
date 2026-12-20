@@ -283,10 +283,11 @@ def dispatch(method, path, headers, body_text, query):
         except Exception as exc:
             log.error("Unhandled error on %s %s: %s\n%s", method, path, exc, traceback.format_exc())
             name = type(exc).__name__
-            hint = ""
-            if "AccessDenied" in name or "AccessDenied" in str(exc):
-                hint = " (AWS permission missing: check the deploy guide)"
-            return _response(500, {"error": f"Something broke: {name}{hint}"})
+            err = getattr(exc, "response", {}).get("Error", {}) if hasattr(exc, "response") else {}
+            code, op = err.get("Code", ""), getattr(exc, "operation_name", "")
+            detail = f"{name}" + (f" {code}" if code else "") + (f" on {op}" if op else "")
+            hint = " (AWS permission missing: check the deploy guide)" if "AccessDenied" in detail or "AccessDenied" in str(exc) else ""
+            return _response(500, {"error": f"Something broke: {detail}{hint}"})
     return _response(404, {"error": f"No route for {method} {path}"})
 
 

@@ -1,0 +1,18 @@
+Gift ka Hisaab API on http://localhost:8787  (ai=mock, auth=local, store=local)
+  OPTIONS /api/gifts
+  OPTIONS /api/me
+  OPTIONS /api/me
+  OPTIONS /api/gifts
+  GET /api/gifts
+  GET /api/me
+  GET /api/gifts
+  GET /api/me
+  OPTIONS /api/people
+  GET /api/people
+  GET /api/people
+  OPTIONS /api/gifts/describe
+  POST /api/gifts/describe
+  OPTIONS /api/voice/speak
+  POST /api/voice/speak
+  OPTIONS /api/agent
+  POST /api/agent
