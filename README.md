@@ -74,6 +74,11 @@ python3 tools/test_kit/run.py --local    # against local_server.py
 
 Follow [docs/AWS_SETUP.md](docs/AWS_SETUP.md), step by step.
 
+## Credentials to the tester account (to understand the application and how it works)
+Email: didi.test.1220-0945@example.com
+Password: Hisaab-2a857fb1
+(This is not anybody's email and password and is just been provided for testing)
+
 ## Project layout
 
 ```
